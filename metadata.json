@@ -1,0 +1,6 @@
+{
+  "name": "آرشیو بازی‌ها",
+  "description": "آرشیو شخصی بازی‌های ویدیویی با تم استیم — فقط برای ثبت، دسته‌بندی، امتیازدهی و مرور مجموعه بازی‌ها.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

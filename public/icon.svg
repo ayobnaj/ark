@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <rect width="512" height="512" rx="96" fill="#171a21"/>
+  <rect x="36" y="36" width="440" height="440" rx="72" stroke="#2a3e54" stroke-width="6"/>
+  <!-- Stylized archive shelves & featured disc emblem -->
+  <rect x="116" y="136" width="280" height="240" rx="22" fill="#1b2838" stroke="#66c0f4" stroke-width="14"/>
+  <line x1="116" y1="216" x2="396" y2="216" stroke="#2f465e" stroke-width="10"/>
+  <line x1="116" y1="296" x2="396" y2="296" stroke="#2f465e" stroke-width="10"/>
+  <!-- Vertical archived game spines -->
+  <rect x="148" y="156" width="24" height="42" rx="4" fill="#66c0f4"/>
+  <rect x="184" y="152" width="24" height="46" rx="4" fill="#c7d5e0"/>
+  <rect x="220" y="158" width="24" height="40" rx="4" fill="#5ba32b"/>
+  <rect x="148" y="236" width="24" height="42" rx="4" fill="#c7d5e0"/>
+  <rect x="184" y="240" width="24" height="38" rx="4" fill="#66c0f4"/>
+  <rect x="148" y="316" width="24" height="42" rx="4" fill="#e3b34c"/>
+  <rect x="184" y="314" width="24" height="44" rx="4" fill="#66c0f4"/>
+  <rect x="220" y="320" width="24" height="38" rx="4" fill="#c7d5e0"/>
+  <!-- Emblem ring on right side of shelf -->
+  <circle cx="322" cy="256" r="46" stroke="#66c0f4" stroke-width="12" fill="#131d29"/>
+  <circle cx="322" cy="256" r="14" fill="#c7d5e0"/>
+</svg>

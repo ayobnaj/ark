@@ -1,0 +1,3575 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game Archive</title>
+<style>
+/* ============================================================
+   DESIGN TOKENS — متغیرهای اصلی طراحی
+   پالت الهام‌گرفته از Steam Library
+============================================================ */
+:root {
+  /* سطوح پس‌زمینه — تیره‌تر و سردتر مثل Steam */
+  --bg-base: #0e1419;
+  --bg-elevated: #161d26;
+  --bg-overlay: #1e2732;
+  --bg-hover: #263240;
+  --bg-glass: rgba(22, 29, 38, 0.85);
+
+  /* رنگ‌های متن */
+  --text-primary: #e5e8ec;
+  --text-secondary: #8b98a8;
+  --text-muted: #5a6778;
+
+  /* رنگ تأکیدی — آبی Steam */
+  --accent: #1a9fff;
+  --accent-hover: #33adff;
+  --accent-soft: rgba(26, 159, 255, 0.12);
+  --accent-glow: rgba(26, 159, 255, 0.35);
+
+  /* گرادیان اصلی Steam — آبی به سبز */
+  --grad-steam: linear-gradient(90deg, #06bfff 0%, #2d73ff 100%);
+  --grad-steam-hover: linear-gradient(90deg, #33ccff 0%, #4a8bff 100%);
+
+  /* خطوط و حاشیه */
+  --border: rgba(255, 255, 255, 0.06);
+  --border-strong: rgba(255, 255, 255, 0.12);
+
+  /* شعاع گوشه‌ها — کوچک‌تر از قبل، مثل Steam */
+  --radius-sm: 4px;
+  --radius: 6px;
+  --radius-lg: 10px;
+  --radius-full: 999px;
+
+  /* سایه‌ها */
+  --shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+  --shadow-lg: 0 12px 40px rgba(0, 0, 0, 0.6);
+
+  /* زمان‌بندی انیمیشن‌ها */
+  --dur-instant: 80ms;
+  --dur-fast: 120ms;
+  --dur-base: 200ms;
+  --dur-slow: 320ms;
+  --dur-page: 280ms;
+
+  /* منحنی حرکت */
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-bounce: cubic-bezier(0.34, 1.56, 0.64, 1);
+
+  /* رنگ وضعیت‌ها */
+  --status-playing: #57cbde;
+  --status-completed: #5ba32b;
+  --status-backlog: #8b98a8;
+  --status-paused: #e0a423;
+  --status-dropped: #e05a4f;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body {
+  height: 100%;
+  background: var(--bg-base);
+  color: var(--text-primary);
+  font-family: "Motiva Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+::selection { background: var(--accent-soft); color: var(--text-primary); }
+::-webkit-scrollbar { width: 12px; height: 12px; }
+::-webkit-scrollbar-track { background: var(--bg-base); }
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.06);
+  border-radius: 10px;
+  border: 3px solid var(--bg-base);
+  transition: background var(--dur-fast);
+}
+::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.14); }
+
+button { font-family: inherit; cursor: pointer; border: none; background: none; color: inherit; }
+input, textarea, select { font-family: inherit; font-size: inherit; color: inherit; }
+a { color: var(--accent); text-decoration: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* ============================================================
+   KEYFRAMES
+============================================================ */
+@keyframes fadeInUp {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes modalIn {
+  from { opacity: 0; transform: translateY(16px) scale(0.96); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes modalOut {
+  from { opacity: 1; transform: translateY(0) scale(1); }
+  to { opacity: 0; transform: translateY(8px) scale(0.98); }
+}
+@keyframes toastIn {
+  from { opacity: 0; transform: translateY(12px) scale(0.95); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes pulse {
+  0%, 100% { opacity: 0.4; transform: scale(1); }
+  50% { opacity: 0.7; transform: scale(1.05); }
+}
+@keyframes shake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-6px); }
+  40% { transform: translateX(6px); }
+  60% { transform: translateX(-4px); }
+  80% { transform: translateX(4px); }
+}
+@keyframes shimmer {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+@keyframes cardIn {
+  from { opacity: 0; transform: translateY(10px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+/* ============================================================
+   LAYOUT
+============================================================ */
+.app { display: flex; height: 100vh; overflow: hidden; }
+
+/* ---------- SIDEBAR — تیره‌تر، بخش‌بندی‌شده مثل Steam ---------- */
+.sidebar {
+  width: 240px;
+  flex-shrink: 0;
+  background: #10161d;
+  border-right: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  transition: width var(--dur-base) var(--ease);
+  overflow: hidden;
+  position: relative;
+  z-index: 5;
+}
+.sidebar.collapsed { width: 64px; }
+
+.sidebar-logo {
+  display: flex; align-items: center; gap: 10px;
+  padding: 18px; height: 64px;
+  font-weight: 700;
+  font-size: 15px;
+  letter-spacing: -0.01em;
+  white-space: nowrap; overflow: hidden;
+  border-bottom: 1px solid var(--border);
+  background: linear-gradient(180deg, #161d26 0%, #10161d 100%);
+}
+.sidebar-logo .logo-mark {
+  width: 30px; height: 30px;
+  border-radius: 6px;
+  background: var(--grad-steam);
+  display: flex; align-items: center; justify-content: center;
+  flex-shrink: 0; color: #fff; font-weight: 800; font-size: 14px;
+  box-shadow: 0 0 20px rgba(26, 159, 255, 0.5);
+  transition: transform var(--dur-base) var(--ease-bounce);
+}
+.sidebar-logo:hover .logo-mark { transform: rotate(-8deg) scale(1.05); }
+.sidebar.collapsed .logo-text { opacity: 0; width: 0; }
+
+.sidebar-nav {
+  flex: 1;
+  padding: 8px 8px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+/* عنوان بخش در سایدبار — مثل LIBRARY در Steam */
+.nav-section {
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--text-muted);
+  font-weight: 700;
+  padding: 14px 10px 6px;
+  white-space: nowrap;
+}
+.sidebar.collapsed .nav-section { text-align: center; font-size: 8px; padding: 12px 0 4px; }
+
+.nav-item {
+  display: flex; align-items: center; gap: 12px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  font-weight: 500;
+  font-size: 13.5px;
+  white-space: nowrap; overflow: hidden;
+  transition: background var(--dur-fast), color var(--dur-fast);
+  position: relative;
+  cursor: pointer;
+}
+.nav-item:hover { background: var(--bg-hover); color: var(--text-primary); }
+.nav-item.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+/* نوار عمودی آبی — با انیمیشن رشد */
+.nav-item::before {
+  content: '';
+  position: absolute;
+  left: 0; top: 50%;
+  transform: translateY(-50%) scaleY(0);
+  width: 3px; height: 18px;
+  background: var(--accent);
+  border-radius: 0 3px 3px 0;
+  transition: transform var(--dur-base) var(--ease-bounce);
+  transform-origin: center;
+}
+.nav-item.active::before { transform: translateY(-50%) scaleY(1); }
+
+.nav-item svg { flex-shrink: 0; transition: transform var(--dur-base) var(--ease-bounce); }
+.nav-item:hover svg { transform: scale(1.1); }
+.nav-item .nav-label { flex: 1; }
+.sidebar.collapsed .nav-item .nav-label { display: none; }
+.sidebar.collapsed .nav-item { justify-content: center; padding: 10px; }
+
+.nav-badge {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: var(--radius-full);
+  background: var(--accent);
+  color: #fff;
+  font-variant-numeric: tabular-nums;
+}
+.sidebar.collapsed .nav-badge { display: none; }
+
+.sidebar-footer {
+  padding: 10px 8px;
+  border-top: 1px solid var(--border);
+  background: #0c1117;
+}
+.sidebar-toggle {
+  width: 100%;
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  padding: 8px;
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  font-size: 12px;
+  transition: background var(--dur-fast), color var(--dur-fast);
+}
+.sidebar-toggle:hover { background: var(--bg-hover); color: var(--text-primary); }
+.sidebar-toggle svg { transition: transform var(--dur-base) var(--ease); }
+.sidebar.collapsed .sidebar-toggle svg { transform: rotate(180deg); }
+.sidebar.collapsed .sidebar-toggle .toggle-label { display: none; }
+
+/* ---------- MAIN ---------- */
+.main { flex: 1; display: flex; flex-direction: column; min-width: 0; overflow: hidden; }
+
+/* نوار بالا — دو بخش: ناوبری بالا + نوار آمار */
+.topbar {
+  height: 64px;
+  flex-shrink: 0;
+  display: flex; align-items: center; gap: 16px;
+  padding: 0 28px;
+  background: var(--bg-glass);
+  backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--border);
+  z-index: 10;
+  position: relative;
+}
+
+.scroll-progress {
+  position: absolute;
+  bottom: -1px; left: 0;
+  height: 2px;
+  background: var(--grad-steam);
+  width: 0%;
+  transition: width 80ms linear;
+  border-radius: 0 2px 2px 0;
+}
+
+.search-box { flex: 1; max-width: 480px; position: relative; display: flex; align-items: center; }
+.search-box svg { position: absolute; left: 12px; color: var(--text-muted); pointer-events: none; transition: color var(--dur-fast); }
+.search-box input {
+  width: 100%;
+  background: var(--bg-overlay);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  padding: 8px 12px 8px 38px;
+  font-size: 13.5px;
+  color: var(--text-primary);
+  outline: none;
+  transition: border-color var(--dur-fast), background var(--dur-fast), box-shadow var(--dur-fast);
+}
+.search-box input::placeholder { color: var(--text-muted); }
+.search-box input:focus {
+  border-color: var(--accent);
+  background: var(--bg-base);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.search-box:focus-within svg { color: var(--accent); }
+
+.topbar-spacer { flex: 1; }
+
+/* دکمه اصلی — گرادیان Steam */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  padding: 8px 16px;
+  border-radius: var(--radius-sm);
+  font-size: 13.5px;
+  font-weight: 500;
+  transition: background var(--dur-fast), transform var(--dur-fast), color var(--dur-fast), box-shadow var(--dur-fast);
+  white-space: nowrap;
+  position: relative;
+  overflow: hidden;
+}
+.btn:active { transform: scale(0.97); }
+.btn::after {
+  content: '';
+  position: absolute; inset: 0;
+  background: radial-gradient(circle, rgba(255,255,255,0.35) 0%, transparent 70%);
+  opacity: 0;
+  transform: scale(0);
+  transition: transform 400ms var(--ease-out), opacity 400ms;
+  pointer-events: none;
+}
+.btn:active::after { transform: scale(2.5); opacity: 1; transition: 0s; }
+
+/* دکمه اصلی — گرادیان آبی-سبز Steam */
+.btn-primary {
+  background: var(--grad-steam);
+  color: #fff;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  font-size: 12.5px;
+}
+.btn-primary:hover {
+  background: var(--grad-steam-hover);
+  box-shadow: 0 4px 20px rgba(26, 159, 255, 0.4);
+}
+.btn-ghost { color: var(--text-secondary); }
+.btn-ghost:hover { background: var(--bg-hover); color: var(--text-primary); }
+.btn-danger { background: rgba(224, 90, 79, 0.12); color: var(--status-dropped); }
+.btn-danger:hover { background: rgba(224, 90, 79, 0.22); }
+.btn-sm { padding: 6px 11px; font-size: 12.5px; }
+
+.icon-btn {
+  width: 32px; height: 32px;
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  transition: background var(--dur-fast), color var(--dur-fast), transform var(--dur-fast);
+  position: relative;
+}
+.icon-btn:hover { background: var(--bg-hover); color: var(--text-primary); transform: scale(1.05); }
+.icon-btn:active { transform: scale(0.95); }
+
+[data-tip] { position: relative; }
+[data-tip]::after {
+  content: attr(data-tip);
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%) translateY(4px);
+  background: #0e1419;
+  color: var(--text-primary);
+  font-size: 11.5px;
+  padding: 5px 9px;
+  border-radius: 4px;
+  border: 1px solid var(--border-strong);
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur-fast), transform var(--dur-fast);
+  z-index: 50;
+  box-shadow: var(--shadow);
+}
+[data-tip]:hover::after { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+.content { flex: 1; overflow-y: auto; overflow-x: hidden; position: relative; }
+
+.page {
+  padding: 28px 28px 48px;
+  max-width: 1600px;
+  margin: 0 auto;
+  animation: fadeInUp var(--dur-page) var(--ease-out);
+}
+.page-header {
+  display: flex; align-items: flex-end; justify-content: space-between;
+  margin-bottom: 20px; gap: 16px;
+}
+.page-title {
+  font-size: 22px; font-weight: 700;
+  letter-spacing: -0.01em;
+}
+.page-subtitle {
+  color: var(--text-secondary);
+  font-size: 13px;
+  margin-top: 4px;
+}
+
+.breadcrumb {
+  display: flex; align-items: center; gap: 6px;
+  font-size: 12px; color: var(--text-muted);
+  margin-bottom: 12px;
+}
+.breadcrumb a { color: var(--text-secondary); transition: color var(--dur-fast); }
+.breadcrumb a:hover { color: var(--accent); }
+.breadcrumb .sep { color: var(--text-muted); }
+.breadcrumb .current { color: var(--text-primary); font-weight: 500; }
+
+/* ============================================================
+   DASHBOARD
+============================================================ */
+.hero-card {
+  position: relative;
+  height: 360px;
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  background-size: cover;
+  background-position: center;
+  background-color: var(--bg-overlay);
+  margin-bottom: 28px;
+  box-shadow: var(--shadow);
+  animation: cardIn 400ms var(--ease-out);
+  transition: transform var(--dur-slow) var(--ease);
+}
+.hero-card:hover { transform: scale(1.005); }
+.hero-card::after {
+  content: '';
+  position: absolute; inset: 0;
+  background: linear-gradient(to top, rgba(14,20,25,0.98) 0%, rgba(14,20,25,0.55) 45%, rgba(14,20,25,0.15) 100%);
+}
+.hero-content {
+  position: relative; z-index: 1; height: 100%;
+  display: flex; flex-direction: column; justify-content: flex-end;
+  padding: 28px 32px;
+}
+.hero-label {
+  font-size: 11px; text-transform: uppercase;
+  letter-spacing: 0.1em; color: var(--accent);
+  font-weight: 700; margin-bottom: 8px;
+  animation: fadeInUp 400ms var(--ease-out) both;
+}
+.hero-title {
+  font-size: 34px; font-weight: 800;
+  letter-spacing: -0.02em; margin-bottom: 8px; line-height: 1.1;
+  animation: fadeInUp 460ms var(--ease-out) both;
+}
+.hero-meta {
+  display: flex; align-items: center; gap: 14px;
+  color: var(--text-secondary); font-size: 13.5px;
+  margin-bottom: 16px; flex-wrap: wrap;
+  animation: fadeInUp 520ms var(--ease-out) both;
+}
+.hero-actions { display: flex; gap: 10px; animation: fadeInUp 580ms var(--ease-out) both; }
+
+.section { margin-bottom: 32px; }
+.section-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
+.section-title {
+  font-size: 14px; font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--text-primary);
+}
+
+.hscroll { display: flex; gap: 12px; overflow-x: auto; padding-bottom: 8px; scrollbar-width: thin; }
+.hscroll::-webkit-scrollbar { height: 6px; }
+.hscroll::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.06); border-radius: 3px; }
+
+.cover-sm {
+  width: 130px; flex-shrink: 0; cursor: pointer;
+  transition: transform var(--dur-base) var(--ease-bounce);
+  animation: cardIn 360ms var(--ease-out) both;
+  animation-delay: calc(var(--i, 0) * 40ms);
+}
+.cover-sm:hover { transform: translateY(-6px); }
+.cover-sm .cover-img {
+  width: 130px; height: 195px;
+  border-radius: var(--radius);
+  background-size: cover; background-position: center;
+  background-color: var(--bg-overlay);
+  margin-bottom: 8px;
+  box-shadow: var(--shadow);
+  position: relative; overflow: hidden;
+  transition: box-shadow var(--dur-base);
+}
+.cover-sm:hover .cover-img { box-shadow: 0 12px 24px rgba(0,0,0,0.5), 0 0 0 1px var(--accent); }
+.cover-sm .cover-title {
+  font-size: 12px; font-weight: 500;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+
+.activity-list { display: flex; flex-direction: column; gap: 2px; }
+.activity-item {
+  display: flex; align-items: center; gap: 12px;
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  font-size: 13.5px; color: var(--text-secondary);
+  transition: background var(--dur-fast), transform var(--dur-fast);
+  animation: cardIn 320ms var(--ease-out) both;
+  animation-delay: calc(var(--i, 0) * 50ms);
+}
+.activity-item:hover { background: var(--bg-elevated); transform: translateX(3px); }
+.activity-item .dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; position: relative; }
+.activity-item .dot.playing::after {
+  content: '';
+  position: absolute; inset: -3px;
+  border-radius: 50%;
+  border: 1px solid var(--status-playing);
+  animation: pulse 2s ease-in-out infinite;
+  opacity: 0;
+}
+.activity-item .act-text { flex: 1; }
+.activity-item .act-text strong { color: var(--text-primary); font-weight: 500; }
+.activity-item .act-time { color: var(--text-muted); font-size: 12px; }
+
+/* ============================================================
+   LIBRARY — با نوار حروف الفبا و فیلترهای Steam-like
+============================================================ */
+/* نوار Recently Played بالای Library */
+.recent-bar {
+  display: flex; gap: 10px;
+  margin-bottom: 20px;
+  overflow-x: auto;
+  padding-bottom: 6px;
+}
+.recent-bar::-webkit-scrollbar { height: 4px; }
+.recent-card {
+  width: 100px; flex-shrink: 0;
+  cursor: pointer;
+  transition: transform var(--dur-fast);
+}
+.recent-card:hover { transform: translateY(-2px); }
+.recent-card .r-cover {
+  width: 100px; height: 56px;
+  border-radius: 4px;
+  background-size: cover; background-position: center;
+  background-color: var(--bg-overlay);
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--border);
+}
+.recent-card:hover .r-cover { border-color: var(--accent); }
+.recent-card .r-name {
+  font-size: 10.5px;
+  color: var(--text-secondary);
+  margin-top: 4px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* نوار فیلترها — استایل Steam */
+.library-toolbar {
+  display: flex; align-items: center; gap: 12px;
+  margin-bottom: 12px; flex-wrap: wrap;
+}
+
+/* تب‌های وضعیت — زیرخط‌دار مثل Steam */
+.tabs {
+  display: flex;
+  gap: 0;
+  border-bottom: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+.tab {
+  padding: 8px 14px;
+  font-size: 13px; font-weight: 500;
+  color: var(--text-secondary);
+  transition: color var(--dur-fast), border-color var(--dur-fast);
+  display: inline-flex; align-items: center; gap: 6px;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+}
+.tab:hover { color: var(--text-primary); }
+.tab.active {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+}
+.tab .tab-count {
+  font-size: 11px; color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  background: var(--bg-overlay);
+  padding: 1px 6px;
+  border-radius: var(--radius-full);
+}
+.tab.active .tab-count { background: var(--accent-soft); color: var(--accent); }
+
+.toolbar-right { margin-left: auto; display: flex; gap: 8px; align-items: center; }
+.select {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 7px 10px;
+  font-size: 12.5px;
+  color: var(--text-primary);
+  outline: none; cursor: pointer;
+  transition: border-color var(--dur-fast), box-shadow var(--dur-fast);
+}
+.select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+
+.view-toggle {
+  display: inline-flex;
+  background: var(--bg-elevated);
+  border-radius: var(--radius-sm);
+  padding: 2px;
+}
+.view-toggle button {
+  padding: 5px 8px;
+  border-radius: 3px;
+  color: var(--text-muted);
+  display: flex; align-items: center;
+  transition: background var(--dur-fast), color var(--dur-fast);
+}
+.view-toggle button:hover { color: var(--text-primary); }
+.view-toggle button.active { background: var(--bg-overlay); color: var(--accent); }
+
+/* نوار حروف الفبا */
+.alpha-bar {
+  display: flex;
+  gap: 2px;
+  margin-bottom: 16px;
+  padding: 4px 0;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.alpha-bar::-webkit-scrollbar { display: none; }
+.alpha-btn {
+  padding: 4px 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+  border-radius: 3px;
+  transition: background var(--dur-fast), color var(--dur-fast);
+  min-width: 22px;
+  text-align: center;
+}
+.alpha-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
+.alpha-btn.active { background: var(--accent); color: #fff; }
+
+/* گروه‌بندی حروف الفبا */
+.alpha-section { margin-bottom: 28px; }
+.alpha-letter {
+  font-size: 18px;
+  font-weight: 800;
+  color: var(--text-secondary);
+  margin-bottom: 10px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+
+/* ---------- GRID — کارت‌های استایل Steam ---------- */
+.cover-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--grid-size, 160px), 1fr));
+  gap: 14px;
+}
+/* متغیر اندازه گرید — با اسلایدر تغییر می‌کند */
+.cover-grid.size-sm { --grid-size: 120px; }
+.cover-grid.size-lg { --grid-size: 220px; }
+
+.cover-card {
+  cursor: pointer;
+  transition: transform var(--dur-base) var(--ease-bounce);
+  position: relative;
+  animation: cardIn 380ms var(--ease-out) both;
+  animation-delay: calc(var(--i, 0) * 30ms);
+}
+.cover-card:hover { transform: translateY(-4px); }
+
+/* کاور با نوار پایین — استایل Steam */
+.cover-card .cover-wrap {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 2/3;
+  border-radius: var(--radius);
+  overflow: hidden;
+  box-shadow: var(--shadow);
+  background: var(--bg-overlay);
+  transition: box-shadow var(--dur-base);
+}
+.cover-card:hover .cover-wrap {
+  box-shadow: 0 12px 28px rgba(0,0,0,0.6), 0 0 0 1px var(--accent);
+}
+.cover-card .cover-img {
+  width: 100%; height: 100%;
+  background-size: cover; background-position: center;
+  transition: transform var(--dur-slow) var(--ease);
+}
+.cover-card:hover .cover-img { transform: scale(1.05); }
+
+.cover-card .cover-img.placeholder {
+  display: flex; align-items: center; justify-content: center;
+  background: linear-gradient(135deg, #2a3442, #1a2028);
+  color: var(--text-muted); font-size: 28px; font-weight: 800;
+  letter-spacing: 0.05em;
+}
+
+/* نوار پایین کاور — نام روی گرادیان، مثل Steam */
+.cover-card .cover-bottom {
+  position: absolute;
+  bottom: 0; left: 0; right: 0;
+  padding: 20px 10px 10px;
+  background: linear-gradient(to top, rgba(0,0,0,0.9) 0%, rgba(0,0,0,0.6) 60%, transparent 100%);
+  opacity: 0;
+  transition: opacity var(--dur-base);
+}
+.cover-card:hover .cover-bottom { opacity: 1; }
+.cover-card .cover-bottom-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: #fff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* overlay سریع — گوشه بالا راست */
+.cover-card .quick-actions {
+  position: absolute;
+  top: 6px; right: 6px;
+  display: flex; gap: 4px;
+  opacity: 0;
+  transform: translateY(-4px);
+  transition: opacity var(--dur-fast), transform var(--dur-fast);
+  z-index: 2;
+}
+.cover-card:hover .quick-actions { opacity: 1; transform: translateY(0); }
+.cover-card .quick-actions .icon-btn {
+  width: 26px; height: 26px;
+  background: rgba(14, 20, 25, 0.9);
+  backdrop-filter: blur(8px);
+  color: var(--text-primary);
+}
+.cover-card .quick-actions .icon-btn:hover { background: var(--accent); color: #fff; }
+
+/* زیر کاور — نام + وضعیت (در حالت غیرهاور) */
+.cover-card .cover-title {
+  font-size: 12.5px; font-weight: 500;
+  margin-top: 8px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.cover-card .cover-meta {
+  display: flex; align-items: center; gap: 6px;
+  font-size: 11.5px; color: var(--text-secondary);
+  margin-top: 2px;
+}
+
+.stars { display: inline-flex; gap: 1px; font-size: 10px; color: #e0a423; }
+.stars .empty { color: var(--text-muted); }
+
+.cover-card.backlog .cover-img { opacity: 0.85; transition: opacity var(--dur-fast); }
+.cover-card.backlog:hover .cover-img { opacity: 1; }
+
+.status-dot {
+  width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0;
+  display: inline-block;
+}
+.status-dot.playing { background: var(--status-playing); box-shadow: 0 0 0 3px rgba(87,203,222,0.15); }
+.status-dot.completed { background: var(--status-completed); }
+.status-dot.backlog { background: var(--status-backlog); }
+.status-dot.paused { background: var(--status-paused); }
+.status-dot.dropped { background: var(--status-dropped); }
+
+/* نمای لیست فشرده */
+.compact-list { display: flex; flex-direction: column; gap: 2px; }
+.compact-row {
+  display: flex; align-items: center; gap: 14px;
+  padding: 9px 14px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: background var(--dur-fast), transform var(--dur-fast);
+  font-size: 13.5px;
+  animation: cardIn 300ms var(--ease-out) both;
+  animation-delay: calc(var(--i, 0) * 20ms);
+}
+.compact-row:hover { background: var(--bg-elevated); transform: translateX(3px); }
+.compact-row .row-cover {
+  width: 36px; height: 48px;
+  border-radius: 3px;
+  background-size: cover; background-position: center;
+  background-color: var(--bg-overlay);
+  flex-shrink: 0;
+}
+.compact-row .row-title { flex: 1; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.compact-row .row-meta { color: var(--text-secondary); font-size: 12.5px; min-width: 100px; }
+.compact-row .row-score { width: 40px; text-align: right; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+
+.empty-state {
+  text-align: center;
+  padding: 80px 20px;
+  color: var(--text-secondary);
+  animation: fadeInUp 400ms var(--ease-out);
+}
+.empty-state .empty-icon {
+  font-size: 48px; margin-bottom: 16px; opacity: 0.4;
+  animation: pulse 2.5s ease-in-out infinite;
+}
+.empty-state h3 { font-size: 16px; font-weight: 600; color: var(--text-primary); margin-bottom: 6px; }
+.empty-state p { font-size: 13.5px; margin-bottom: 20px; }
+
+/* ============================================================
+   GAME / IP DETAIL — با hero تمام‌عرض و تب‌های Steam-like
+============================================================ */
+.game-detail { position: relative; min-height: 100%; }
+
+/* hero پس‌زمینه — پارالاکس با scroll */
+.game-detail-bg {
+  position: absolute;
+  top: 0; left: 0; right: 0;
+  height: 480px;
+  background-size: cover;
+  background-position: center;
+  background-color: var(--bg-overlay);
+  z-index: 0;
+  animation: fadeIn 500ms var(--ease-out);
+}
+.game-detail-bg::after {
+  content: '';
+  position: absolute; inset: 0;
+  background: linear-gradient(to bottom,
+    rgba(14,20,25,0.2) 0%,
+    rgba(14,20,25,0.6) 40%,
+    rgba(14,20,25,0.95) 80%,
+    var(--bg-base) 100%);
+}
+
+.game-detail-inner {
+  position: relative; z-index: 1;
+  padding: 24px 32px 48px;
+  max-width: 1400px; margin: 0 auto;
+  animation: fadeInUp 360ms var(--ease-out);
+}
+
+.back-btn {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 6px 12px;
+  border-radius: var(--radius-sm);
+  background: rgba(14,20,25,0.75);
+  backdrop-filter: blur(8px);
+  color: var(--text-secondary);
+  font-size: 12.5px; font-weight: 500;
+  margin-bottom: 110px;
+  transition: background var(--dur-fast), color var(--dur-fast), transform var(--dur-fast);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.back-btn:hover { background: var(--bg-overlay); color: var(--text-primary); transform: translateX(-3px); }
+
+.game-detail-header {
+  display: flex; gap: 24px; align-items: flex-end;
+  margin-bottom: 24px;
+}
+.game-detail-cover {
+  width: 200px; height: 300px;
+  border-radius: var(--radius);
+  background-size: cover; background-position: center;
+  background-color: var(--bg-overlay);
+  flex-shrink: 0;
+  box-shadow: var(--shadow-lg);
+  animation: cardIn 460ms var(--ease-out);
+}
+.game-detail-cover.placeholder {
+  display: flex; align-items: center; justify-content: center;
+  background: linear-gradient(135deg, #2a3442, #1a2028);
+  color: var(--text-muted); font-size: 40px; font-weight: 800;
+}
+.game-detail-info { flex: 1; min-width: 0; padding-bottom: 6px; }
+.game-detail-title {
+  font-size: 38px; font-weight: 800;
+  letter-spacing: -0.02em;
+  margin-bottom: 10px; line-height: 1.05;
+  animation: fadeInUp 480ms var(--ease-out) both;
+}
+.game-detail-meta {
+  display: flex; flex-wrap: wrap; gap: 8px 16px;
+  color: var(--text-secondary); font-size: 13.5px;
+  margin-bottom: 14px;
+  animation: fadeInUp 520ms var(--ease-out) both;
+}
+.game-detail-meta .sep { color: var(--text-muted); }
+
+/* نوار وضعیت + امتیاز — استایل Steam */
+.game-detail-status {
+  display: inline-flex; align-items: center; gap: 10px;
+  padding: 6px 12px;
+  border-radius: var(--radius-sm);
+  background: rgba(14,20,25,0.7);
+  backdrop-filter: blur(8px);
+  font-size: 12.5px; font-weight: 500;
+  margin-bottom: 16px;
+  animation: fadeInUp 560ms var(--ease-out) both;
+}
+.game-detail-status .score {
+  margin-left: 8px; padding-left: 10px;
+  border-left: 1px solid var(--border);
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.game-detail-actions {
+  display: flex; gap: 8px; flex-wrap: wrap;
+  animation: fadeInUp 600ms var(--ease-out) both;
+}
+/* دکمه اصلی بزرگ — مثل Play در Steam */
+.btn-play {
+  padding: 12px 32px;
+  background: var(--grad-steam);
+  color: #fff;
+  font-weight: 700;
+  font-size: 14px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  border-radius: var(--radius-sm);
+  box-shadow: 0 4px 20px rgba(26, 159, 255, 0.4);
+  transition: all var(--dur-base);
+}
+.btn-play:hover {
+  background: var(--grad-steam-hover);
+  box-shadow: 0 6px 28px rgba(26, 159, 255, 0.55);
+  transform: translateY(-1px);
+}
+
+/* تب‌های صفحه بازی — مثل Steam */
+.game-tabs {
+  display: flex;
+  gap: 0;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 24px;
+  animation: fadeInUp 640ms var(--ease-out) both;
+}
+.game-tab {
+  padding: 10px 18px;
+  font-size: 13px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  transition: color var(--dur-fast), border-color var(--dur-fast);
+}
+.game-tab:hover { color: var(--text-primary); }
+.game-tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+
+/* محتوای تب */
+.tab-pane { animation: fadeInUp 300ms var(--ease-out); }
+
+/* دو ستون — محتوا + ساید */
+.game-detail-body {
+  display: grid;
+  grid-template-columns: 1fr 300px;
+  gap: 24px;
+}
+.detail-card {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 20px 22px;
+  margin-bottom: 14px;
+  transition: border-color var(--dur-fast);
+}
+.detail-card:hover { border-color: var(--border-strong); }
+.detail-card h3 {
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+  font-weight: 700;
+  margin-bottom: 12px;
+}
+.detail-card .notes-text {
+  color: var(--text-secondary);
+  font-size: 13.5px; line-height: 1.65;
+  white-space: pre-wrap;
+}
+
+/* لیست تجربه‌ها */
+.exp-list { display: flex; flex-direction: column; gap: 10px; }
+.exp-item {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 14px 16px;
+  position: relative;
+  transition: border-color var(--dur-fast), transform var(--dur-fast);
+  animation: cardIn 340ms var(--ease-out) both;
+  animation-delay: calc(var(--i, 0) * 40ms);
+}
+.exp-item:hover { border-color: var(--border-strong); transform: translateX(2px); }
+.exp-item .exp-head {
+  display: flex; align-items: center; justify-content: space-between;
+  margin-bottom: 8px; gap: 12px;
+}
+.exp-item .exp-date { font-size: 13px; font-weight: 500; color: var(--text-primary); }
+.exp-item .exp-badges { display: flex; gap: 6px; align-items: center; }
+.badge {
+  font-size: 10.5px; padding: 2px 8px;
+  border-radius: var(--radius-full);
+  background: var(--accent-soft); color: var(--accent);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.badge.replay { background: rgba(139,92,246,0.15); color: #a78bfa; }
+.exp-item .exp-meta {
+  display: flex; gap: 16px;
+  color: var(--text-secondary); font-size: 12.5px;
+  flex-wrap: wrap;
+}
+.exp-item .exp-notes {
+  margin-top: 10px;
+  color: var(--text-secondary);
+  font-size: 13px; line-height: 1.6;
+  white-space: pre-wrap;
+}
+.exp-item .exp-delete {
+  position: absolute; top: 10px; right: 10px;
+  padding: 4px; border-radius: 4px;
+  color: var(--text-muted);
+  opacity: 0;
+  transition: opacity var(--dur-fast), background var(--dur-fast), color var(--dur-fast);
+}
+.exp-item:hover .exp-delete { opacity: 1; }
+.exp-item .exp-delete:hover { background: rgba(224,90,79,0.12); color: var(--status-dropped); }
+
+/* Achievement-like badges — نشان‌های دستاورد */
+.achievements-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(56px, 1fr));
+  gap: 10px;
+}
+.ach-badge {
+  aspect-ratio: 1;
+  border-radius: var(--radius-sm);
+  background: linear-gradient(135deg, #2a3442, #1a2028);
+  border: 1px solid var(--border);
+  display: flex; align-items: center; justify-content: center;
+  font-size: 22px;
+  transition: transform var(--dur-base) var(--ease-bounce), border-color var(--dur-fast);
+  cursor: default;
+}
+.ach-badge:hover { transform: scale(1.1) rotate(-5deg); border-color: var(--accent); }
+.ach-badge.locked { opacity: 0.3; filter: grayscale(1); }
+
+/* ============================================================
+   STATISTICS
+============================================================ */
+.stat-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 14px;
+  margin-bottom: 28px;
+}
+.stat-card {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 18px 20px;
+  transition: transform var(--dur-base) var(--ease-bounce), border-color var(--dur-fast);
+  animation: cardIn 400ms var(--ease-out) both;
+  animation-delay: calc(var(--i, 0) * 60ms);
+}
+.stat-card:hover { transform: translateY(-3px); border-color: var(--border-strong); }
+.stat-card .stat-value {
+  font-size: 30px; font-weight: 800;
+  letter-spacing: -0.02em; line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+.stat-card .stat-label {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  margin-top: 6px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.stat-section {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 20px 22px;
+  margin-bottom: 14px;
+  animation: cardIn 460ms var(--ease-out) both;
+  animation-delay: calc(var(--i, 0) * 60ms + 200ms);
+}
+.stat-section h3 {
+  font-size: 13px; font-weight: 700;
+  margin-bottom: 16px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-primary);
+}
+
+.stat-bar { display: flex; align-items: center; gap: 14px; margin-bottom: 10px; font-size: 13px; }
+.stat-bar:last-child { margin-bottom: 0; }
+.stat-bar-label { width: 110px; flex-shrink: 0; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stat-bar-track { flex: 1; height: 6px; background: var(--bg-overlay); border-radius: 3px; overflow: hidden; position: relative; }
+.stat-bar-fill {
+  height: 100%;
+  background: var(--grad-steam);
+  border-radius: 3px;
+  width: 0;
+  transition: width 600ms var(--ease-out);
+}
+.stat-bar-value {
+  width: 44px; text-align: right;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600; flex-shrink: 0;
+}
+
+/* نمودار ساده Playtime — ساعتی */
+.playtime-chart {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  height: 120px;
+  padding: 10px 0;
+}
+.playtime-bar {
+  flex: 1;
+  background: var(--grad-steam);
+  border-radius: 2px 2px 0 0;
+  min-height: 2px;
+  opacity: 0.7;
+  transition: opacity var(--dur-fast), transform var(--dur-fast);
+  position: relative;
+  cursor: pointer;
+}
+.playtime-bar:hover { opacity: 1; transform: scaleY(1.05); transform-origin: bottom; }
+.playtime-bar::after {
+  content: attr(data-label);
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+  background: #0e1419;
+  color: var(--text-primary);
+  font-size: 10.5px;
+  padding: 3px 6px;
+  border-radius: 3px;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur-fast);
+}
+.playtime-bar:hover::after { opacity: 1; }
+
+/* ============================================================
+   SETTINGS
+============================================================ */
+.settings-section {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 20px 22px;
+  margin-bottom: 14px;
+  animation: cardIn 400ms var(--ease-out) both;
+  animation-delay: calc(var(--i, 0) * 60ms);
+}
+.settings-section h3 {
+  font-size: 13px; font-weight: 700;
+  margin-bottom: 6px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.settings-section p {
+  color: var(--text-secondary); font-size: 13px;
+  margin-bottom: 16px; line-height: 1.6;
+}
+.settings-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+
+/* اسلایدر اندازه گرید */
+.grid-size-control {
+  display: flex; align-items: center; gap: 12px;
+  font-size: 12.5px; color: var(--text-secondary);
+}
+.grid-size-control input[type=range] {
+  flex: 1;
+  accent-color: var(--accent);
+}
+
+/* ============================================================
+   MODAL
+============================================================ */
+.modal-backdrop {
+  position: fixed; inset: 0;
+  background: rgba(8, 12, 16, 0.75);
+  backdrop-filter: blur(6px);
+  z-index: 100;
+  display: flex; align-items: center; justify-content: center;
+  padding: 20px;
+  animation: fadeIn var(--dur-base) var(--ease);
+}
+.modal-backdrop.closing { animation: fadeIn var(--dur-fast) var(--ease) reverse; }
+
+.modal {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  width: 100%; max-width: 640px;
+  max-height: 90vh;
+  overflow: hidden;
+  display: flex; flex-direction: column;
+  box-shadow: var(--shadow-lg);
+  animation: modalIn var(--dur-slow) var(--ease-bounce);
+}
+.modal-backdrop.closing .modal { animation: modalOut var(--dur-fast) var(--ease) forwards; }
+
+.modal-header {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 18px 22px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+  background: linear-gradient(180deg, var(--bg-overlay), var(--bg-elevated));
+}
+.modal-header h2 {
+  font-size: 15px; font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.modal-close {
+  padding: 6px; border-radius: 4px;
+  color: var(--text-muted);
+  transition: background var(--dur-fast), color var(--dur-fast), transform var(--dur-fast);
+}
+.modal-close:hover { background: var(--bg-hover); color: var(--text-primary); transform: rotate(90deg); }
+
+.modal-body { padding: 22px; overflow-y: auto; flex: 1; }
+.modal-footer {
+  display: flex; justify-content: flex-end; gap: 10px;
+  padding: 16px 22px;
+  border-top: 1px solid var(--border);
+  flex-shrink: 0;
+  background: var(--bg-overlay);
+}
+
+.form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.form-group { margin-bottom: 16px; }
+.form-group label {
+  display: block;
+  font-size: 11.5px; font-weight: 600;
+  color: var(--text-secondary);
+  margin-bottom: 6px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.form-group .input,
+.form-group textarea,
+.form-group select {
+  width: 100%;
+  background: var(--bg-base);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 9px 12px;
+  font-size: 13.5px;
+  color: var(--text-primary);
+  outline: none;
+  transition: border-color var(--dur-fast), box-shadow var(--dur-fast);
+}
+.form-group .input:focus,
+.form-group textarea:focus,
+.form-group select:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.form-group .input.error,
+.form-group textarea.error {
+  border-color: var(--status-dropped);
+  animation: shake 300ms var(--ease);
+}
+.form-group textarea { resize: vertical; min-height: 80px; }
+.form-group .hint { font-size: 11px; color: var(--text-muted); margin-top: 5px; }
+
+.image-input { display: flex; gap: 10px; align-items: center; }
+.image-preview {
+  width: 54px; height: 72px;
+  border-radius: 4px;
+  background: var(--bg-base);
+  border: 1px dashed var(--border-strong);
+  background-size: cover; background-position: center;
+  flex-shrink: 0;
+  display: flex; align-items: center; justify-content: center;
+  color: var(--text-muted); font-size: 10px;
+}
+.image-preview.wide { width: 100px; height: 56px; }
+.image-input .input { flex: 1; }
+.image-input .file-btn {
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-overlay);
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--dur-fast), color var(--dur-fast);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-weight: 600;
+}
+.image-input .file-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
+.image-input input[type=file] { display: none; }
+
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip {
+  padding: 5px 11px;
+  border-radius: var(--radius-full);
+  background: var(--bg-base);
+  border: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--text-secondary);
+  cursor: pointer;
+  user-select: none;
+  transition: all var(--dur-fast) var(--ease-bounce);
+}
+.chip:hover { border-color: var(--border-strong); color: var(--text-primary); transform: translateY(-1px); }
+.chip.selected { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+
+/* ============================================================
+   TOAST
+============================================================ */
+.toast-root {
+  position: fixed; bottom: 24px; left: 50%;
+  transform: translateX(-50%);
+  z-index: 200;
+  display: flex; flex-direction: column; gap: 8px; align-items: center;
+  pointer-events: none;
+}
+.toast {
+  background: var(--bg-overlay);
+  border: 1px solid var(--border-strong);
+  padding: 10px 18px;
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+  color: var(--text-primary);
+  box-shadow: var(--shadow-lg);
+  animation: toastIn 320ms var(--ease-bounce);
+  pointer-events: auto;
+  display: flex; align-items: center; gap: 8px;
+}
+.toast.error { border-color: var(--status-dropped); }
+.toast.success { border-color: var(--status-completed); }
+.toast.leaving { animation: toastIn 200ms var(--ease) forwards reverse; }
+
+/* ============================================================
+   COMMAND PALETTE
+============================================================ */
+.cmd-backdrop {
+  position: fixed; inset: 0;
+  background: rgba(8, 12, 16, 0.65);
+  backdrop-filter: blur(8px);
+  z-index: 150;
+  display: flex; align-items: flex-start; justify-content: center;
+  padding-top: 14vh;
+  animation: fadeIn var(--dur-base) var(--ease);
+}
+.cmd-box {
+  width: 100%; max-width: 560px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
+  animation: modalIn var(--dur-slow) var(--ease-bounce);
+}
+.cmd-input {
+  width: 100%;
+  background: transparent;
+  border: none;
+  padding: 16px 20px;
+  font-size: 15px;
+  color: var(--text-primary);
+  outline: none;
+  border-bottom: 1px solid var(--border);
+}
+.cmd-input::placeholder { color: var(--text-muted); }
+.cmd-results { max-height: 320px; overflow-y: auto; padding: 6px; }
+.cmd-item {
+  display: flex; align-items: center; gap: 10px;
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  font-size: 13.5px;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background var(--dur-fast), color var(--dur-fast);
+}
+.cmd-item:hover, .cmd-item.selected { background: var(--accent-soft); color: var(--text-primary); }
+.cmd-item .cmd-type {
+  font-size: 10px;
+  padding: 2px 6px;
+  border-radius: var(--radius-full);
+  background: var(--bg-overlay);
+  color: var(--text-muted);
+  margin-left: auto;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-weight: 600;
+}
+.cmd-empty { padding: 24px; text-align: center; color: var(--text-muted); font-size: 13px; }
+
+/* ============================================================
+   CONTEXT MENU
+============================================================ */
+.context-menu {
+  position: fixed;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-lg);
+  padding: 4px;
+  min-width: 180px;
+  z-index: 160;
+  animation: modalIn 160ms var(--ease-bounce);
+}
+.ctx-item {
+  display: flex; align-items: center; gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background var(--dur-fast), color var(--dur-fast);
+}
+.ctx-item:hover { background: var(--bg-hover); color: var(--text-primary); }
+.ctx-item.danger { color: var(--status-dropped); }
+.ctx-item.danger:hover { background: rgba(224,90,79,0.12); }
+.ctx-sep { height: 1px; background: var(--border); margin: 4px 6px; }
+
+/* ============================================================
+   SKELETON
+============================================================ */
+.skeleton {
+  background: linear-gradient(90deg,
+    var(--bg-elevated) 0%,
+    var(--bg-overlay) 50%,
+    var(--bg-elevated) 100%);
+  background-size: 200% 100%;
+  animation: shimmer 1.5s infinite linear;
+  border-radius: var(--radius);
+}
+.skeleton-card { aspect-ratio: 2/3; }
+.skeleton-line { height: 12px; margin-top: 8px; border-radius: 4px; }
+
+/* ============================================================
+   RESPONSIVE
+============================================================ */
+@media (max-width: 900px) {
+  .sidebar { width: 64px; }
+  .sidebar .logo-text, .sidebar .nav-label, .sidebar .toggle-label, .sidebar .nav-badge { display: none; }
+  .sidebar .nav-item { justify-content: center; padding: 10px; }
+  .sidebar .nav-section { display: none; }
+  .page { padding: 20px 18px 40px; }
+  .game-detail-body { grid-template-columns: 1fr; }
+  .game-detail-header { flex-direction: column; align-items: flex-start; }
+  .game-detail-cover { width: 140px; height: 210px; }
+  .game-detail-title { font-size: 28px; }
+  .topbar { padding: 0 18px; }
+  .hero-card { height: 280px; }
+  .hero-title { font-size: 26px; }
+}
+@media (max-width: 600px) {
+  .cover-grid { grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)) !important; gap: 10px; }
+  .search-box { max-width: none; }
+  .topbar { gap: 10px; padding: 0 14px; }
+  .btn span { display: none; }
+  .btn-primary { padding: 9px; }
+  .form-row { grid-template-columns: 1fr; }
+  .game-detail-inner { padding: 16px; }
+  .page { padding: 16px 12px 40px; }
+  .game-tabs { overflow-x: auto; }
+}
+</style>
+</head>
+<body>
+
+<div class="app">
+  <!-- ============ SIDEBAR ============ -->
+  <aside class="sidebar" id="sidebar">
+    <div class="sidebar-logo">
+      <div class="logo-mark">GA</div>
+      <span class="logo-text">Game Archive</span>
+    </div>
+    <nav class="sidebar-nav" id="sidebarNav"></nav>
+    <div class="sidebar-footer">
+      <button class="sidebar-toggle" id="sidebarToggle" data-tip="Toggle sidebar">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M15 18l-6-6 6-6"/></svg>
+        <span class="toggle-label">Collapse</span>
+      </button>
+    </div>
+  </aside>
+
+  <!-- ============ MAIN ============ -->
+  <div class="main">
+    <header class="topbar">
+      <div class="search-box">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+        <input type="text" id="globalSearch" placeholder="Search library... (Ctrl+K)">
+      </div>
+      <div class="topbar-spacer"></div>
+      <button class="icon-btn" id="cmdBtn" data-tip="Command Palette (Ctrl+Shift+P)">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 3a3 3 0 0 0-3 3v12a3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3H6a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3V6a3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3h12a3 3 0 0 0 3-3 3 3 0 0 0-3-3z"/></svg>
+      </button>
+      <button class="btn btn-primary" id="addGameBtn">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+        <span>Add Game</span>
+      </button>
+      <div class="scroll-progress" id="scrollProgress"></div>
+    </header>
+    <main class="content" id="content"></main>
+  </div>
+</div>
+
+<div class="modal-root" id="modalRoot"></div>
+<div class="toast-root" id="toastRoot"></div>
+<div class="cmd-root" id="cmdRoot"></div>
+<div class="ctx-root" id="ctxRoot"></div>
+
+<script>
+/* ============================================================
+   DB LAYER — لایه IndexedDB
+============================================================ */
+const DB_NAME = 'game-archive';
+const DB_VERSION = 2;
+let db = null;
+
+function openDB() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, DB_VERSION);
+    req.onupgradeneeded = (e) => {
+      const d = e.target.result;
+      if (!d.objectStoreNames.contains('games')) {
+        d.createObjectStore('games', { keyPath: 'id' });
+      }
+      if (!d.objectStoreNames.contains('experiences')) {
+        const s = d.createObjectStore('experiences', { keyPath: 'id' });
+        s.createIndex('gameId', 'gameId', { unique: false });
+      }
+      if (!d.objectStoreNames.contains('ips')) {
+        d.createObjectStore('ips', { keyPath: 'id' });
+      }
+    };
+    req.onsuccess = (e) => { db = e.target.result; resolve(db); };
+    req.onerror = (e) => reject(e.target.error);
+  });
+}
+function txStore(store, mode = 'readonly') {
+  return db.transaction(store, mode).objectStore(store);
+}
+function dbGetAll(store) {
+  return new Promise((res, rej) => {
+    const r = txStore(store).getAll();
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  });
+}
+function dbPut(store, obj) {
+  return new Promise((res, rej) => {
+    const r = txStore(store, 'readwrite').put(obj);
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  });
+}
+function dbDelete(store, id) {
+  return new Promise((res, rej) => {
+    const r = txStore(store, 'readwrite').delete(id);
+    r.onsuccess = () => res();
+    r.onerror = () => rej(r.error);
+  });
+}
+function dbClear(store) {
+  return new Promise((res, rej) => {
+    const r = txStore(store, 'readwrite').clear();
+    r.onsuccess = () => res();
+    r.onerror = () => rej(r.error);
+  });
+}
+
+/* ============================================================
+   STATE
+============================================================ */
+const state = {
+  route: 'dashboard',
+  currentGameId: null,
+  currentIpId: null,
+  currentGameTab: 'overview',
+  games: [],
+  experiences: [],
+  ips: [],
+  search: '',
+  libraryStatus: 'all',
+  librarySort: 'updated-desc',
+  libraryView: 'grid',
+  librarySize: 'md',
+  sidebarCollapsed: false,
+  loading: true,
+};
+
+/* ============================================================
+   ICONS
+============================================================ */
+const ICONS = {
+  dashboard: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>',
+  library: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/><path d="M8 4v5"/></svg>',
+  ips: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M4 12h16M4 17h10"/><circle cx="19" cy="17" r="2"/></svg>',
+  history: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
+  backlog: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg>',
+  statistics: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>',
+  settings: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>',
+  edit: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>',
+  trash: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>',
+  plus: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
+  grid: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>',
+  list: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>',
+  x: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>',
+  back: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>',
+  dots: '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>',
+  star: '<svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg>',
+  play: '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>',
+};
+
+/* ============================================================
+   HELPERS
+============================================================ */
+function esc(s) {
+  if (s == null) return '';
+  return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+function uid() {
+  return (crypto.randomUUID ? crypto.randomUUID() : 'id-' + Date.now() + '-' + Math.random().toString(36).slice(2));
+}
+function initials(title) {
+  if (!title) return '?';
+  const words = title.trim().split(/\s+/);
+  if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
+  return (words[0][0] + words[1][0]).toUpperCase();
+}
+function formatDate(iso) {
+  if (!iso) return '';
+  try {
+    const d = new Date(iso);
+    return d.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
+  } catch { return iso; }
+}
+function timeAgo(iso) {
+  if (!iso) return '';
+  const diff = Date.now() - new Date(iso).getTime();
+  const day = 86400000;
+  if (diff < day) return 'today';
+  if (diff < 2 * day) return 'yesterday';
+  if (diff < 30 * day) return Math.floor(diff / day) + ' days ago';
+  if (diff < 365 * day) return Math.floor(diff / (30 * day)) + ' months ago';
+  return Math.floor(diff / (365 * day)) + ' years ago';
+}
+function statusLabel(s) {
+  return ({playing:'Playing', completed:'Completed', backlog:'Backlog', paused:'Paused', dropped:'Dropped'})[s] || s;
+}
+function readFileAsDataURL(file) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(r.result);
+    r.onerror = () => reject(r.error);
+    r.readAsDataURL(file);
+  });
+}
+function gameHours(gameId) {
+  return state.experiences
+    .filter(e => e.gameId === gameId)
+    .reduce((sum, e) => sum + (Number(e.hours) || 0), 0);
+}
+function gameExperiences(gameId) {
+  return state.experiences
+    .filter(e => e.gameId === gameId)
+    .sort((a, b) => (b.startedAt || '').localeCompare(a.startedAt || ''));
+}
+function ipGames(ipId) {
+  return state.games.filter(g => g.ipId === ipId);
+}
+function renderStars(score) {
+  if (score == null) return '';
+  const full = Math.round(score / 2);
+  let html = '<span class="stars">';
+  for (let i = 0; i < 5; i++) {
+    html += i < full ? ICONS.star : `<span class="empty">${ICONS.star}</span>`;
+  }
+  html += '</span>';
+  return html;
+}
+
+/* ============================================================
+   ANIMATED COUNTER
+============================================================ */
+function animateCounter(el, target, duration = 800) {
+  if (!el) return;
+  const isDecimal = !Number.isInteger(target);
+  const startTime = performance.now();
+  function tick(now) {
+    const elapsed = now - startTime;
+    const progress = Math.min(elapsed / duration, 1);
+    const eased = 1 - Math.pow(1 - progress, 3);
+    const value = target * eased;
+    el.textContent = isDecimal ? value.toFixed(1) : Math.round(value);
+    if (progress < 1) requestAnimationFrame(tick);
+    else el.textContent = isDecimal ? target.toFixed(1) : target;
+  }
+  requestAnimationFrame(tick);
+}
+
+/* ============================================================
+   ROUTER
+============================================================ */
+function navigate(route, opts = {}) {
+  state.route = route;
+  if (opts.gameId !== undefined) state.currentGameId = opts.gameId;
+  if (opts.ipId !== undefined) state.currentIpId = opts.ipId;
+  if (route === 'game') state.currentGameTab = 'overview';
+  let hash = '#/' + route;
+  if (route === 'game' && opts.gameId) hash += '/' + opts.gameId;
+  else if (route === 'ip' && opts.ipId) hash += '/' + opts.ipId;
+  location.hash = hash;
+  render();
+}
+
+function parseHash() {
+  const h = location.hash.replace(/^#\/?/, '');
+  const parts = h.split('/');
+  const route = parts[0] || 'dashboard';
+  if (route === 'game' && parts[1]) {
+    state.route = 'game';
+    state.currentGameId = parts[1];
+    state.currentIpId = null;
+  } else if (route === 'ip' && parts[1]) {
+    state.route = 'ip';
+    state.currentIpId = parts[1];
+    state.currentGameId = null;
+  } else {
+    const valid = ['dashboard','library','ips','history','backlog','statistics','settings'];
+    state.route = valid.includes(route) ? route : 'dashboard';
+    state.currentGameId = null;
+    state.currentIpId = null;
+  }
+}
+
+/* ============================================================
+   RENDER: SIDEBAR — با بخش‌بندی مثل Steam
+============================================================ */
+const NAV_SECTIONS = [
+  {
+    title: 'Library',
+    items: [
+      { id: 'dashboard', label: 'Home', icon: 'dashboard' },
+      { id: 'library', label: 'All Games', icon: 'library' },
+      { id: 'ips', label: 'IPs & Franchises', icon: 'ips', badge: 'ips' },
+    ],
+  },
+  {
+    title: 'Collections',
+    items: [
+      { id: 'history', label: 'History', icon: 'history' },
+      { id: 'backlog', label: 'Backlog', icon: 'backlog' },
+      { id: 'statistics', label: 'Statistics', icon: 'statistics' },
+    ],
+  },
+  {
+    title: 'System',
+    items: [
+      { id: 'settings', label: 'Settings', icon: 'settings' },
+    ],
+  },
+];
+
+function renderSidebar() {
+  const nav = document.getElementById('sidebarNav');
+  let activeId = state.route;
+  if (state.route === 'game') activeId = 'library';
+  if (state.route === 'ip') activeId = 'ips';
+
+  let html = '';
+  NAV_SECTIONS.forEach(section => {
+    html += `<div class="nav-section">${section.title}</div>`;
+    section.items.forEach(item => {
+      const badgeHtml = item.badge === 'ips' && state.ips.length
+        ? `<span class="nav-badge">${state.ips.length}</span>`
+        : '';
+      html += `
+        <a class="nav-item ${activeId === item.id ? 'active' : ''}" data-nav="${item.id}" title="${item.label}">
+          ${ICONS[item.icon]}
+          <span class="nav-label">${item.label}</span>
+          ${badgeHtml}
+        </a>
+      `;
+    });
+  });
+  nav.innerHTML = html;
+
+  nav.querySelectorAll('[data-nav]').forEach(el => {
+    el.addEventListener('click', () => navigate(el.dataset.nav));
+  });
+  document.getElementById('sidebar').classList.toggle('collapsed', state.sidebarCollapsed);
+}
+
+/* ============================================================
+   RENDER: CONTENT
+============================================================ */
+function renderContent() {
+  const c = document.getElementById('content');
+  if (state.loading) {
+    c.innerHTML = renderSkeleton();
+    return;
+  }
+  c.scrollTop = 0;
+  let html = '';
+  switch (state.route) {
+    case 'dashboard': html = renderDashboard(); break;
+    case 'library': html = renderLibrary(); break;
+    case 'ips': html = renderIps(); break;
+    case 'ip': html = renderIpDetail(); break;
+    case 'history': html = renderHistory(); break;
+    case 'backlog': html = renderBacklog(); break;
+    case 'statistics': html = renderStatistics(); break;
+    case 'settings': html = renderSettings(); break;
+    case 'game': html = renderGameDetail(); break;
+  }
+  c.innerHTML = html;
+  attachContentEvents();
+
+  requestAnimationFrame(() => {
+    c.querySelectorAll('.stat-bar-fill[data-width]').forEach(el => {
+      el.style.width = el.dataset.width + '%';
+    });
+  });
+  c.querySelectorAll('[data-counter]').forEach(el => {
+    const target = parseFloat(el.dataset.counter);
+    animateCounter(el, target, 800);
+  });
+}
+
+function renderSkeleton() {
+  return `
+    <div class="page">
+      <div class="skeleton" style="height: 360px; margin-bottom: 28px"></div>
+      <div class="cover-grid">
+        ${Array.from({length: 6}).map(() => `
+          <div>
+            <div class="skeleton skeleton-card"></div>
+            <div class="skeleton skeleton-line" style="width: 70%"></div>
+            <div class="skeleton skeleton-line" style="width: 40%"></div>
+          </div>
+        `).join('')}
+      </div>
+    </div>
+  `;
+}
+
+/* ============================================================
+   RENDER: DASHBOARD
+============================================================ */
+function renderDashboard() {
+  const playing = state.games.filter(g => g.status === 'playing')
+    .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+  const featured = playing[0];
+  const recent = [...state.games]
+    .filter(g => g.status !== 'backlog')
+    .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''))
+    .slice(0, 10);
+
+  const activity = [];
+  state.games.forEach(g => {
+    if (g.updatedAt) {
+      activity.push({ time: g.updatedAt, text: `<strong>${esc(g.title)}</strong> updated`, status: g.status });
+    }
+  });
+  state.experiences.forEach(e => {
+    const g = state.games.find(x => x.id === e.gameId);
+    if (!g) return;
+    if (e.finishedAt) {
+      activity.push({ time: e.finishedAt, text: `Completed <strong>${esc(g.title)}</strong>${e.isReplay ? ' (replay)' : ''}`, status: 'completed' });
+    } else if (e.startedAt && e.hours) {
+      activity.push({ time: e.startedAt, text: `Logged ${e.hours}h on <strong>${esc(g.title)}</strong>`, status: 'playing' });
+    }
+  });
+  activity.sort((a, b) => (b.time || '').localeCompare(a.time || ''));
+
+  if (state.games.length === 0) {
+    return `
+      <div class="page">
+        <div class="empty-state">
+          <div class="empty-icon">🎮</div>
+          <h3>Your archive is empty</h3>
+          <p>Start building your personal game history. Add your first game to begin.</p>
+          <button class="btn btn-primary" data-action="add-game">${ICONS.plus}<span>Add First Game</span></button>
+        </div>
+      </div>
+    `;
+  }
+
+  return `
+    <div class="page">
+      ${featured ? renderHero(featured) : ''}
+      ${recent.length ? `
+        <div class="section">
+          <div class="section-header">
+            <div class="section-title">Recently Experienced</div>
+            <button class="btn btn-ghost btn-sm" data-nav="library">View all →</button>
+          </div>
+          <div class="hscroll">
+            ${recent.map((g, i) => renderCoverSm(g, i)).join('')}
+          </div>
+        </div>
+      ` : ''}
+      ${activity.length ? `
+        <div class="section">
+          <div class="section-header">
+            <div class="section-title">Recent Activity</div>
+          </div>
+          <div class="activity-list">
+            ${activity.slice(0, 6).map((a, i) => `
+              <div class="activity-item" style="--i:${i}">
+                <span class="dot status-dot ${a.status}"></span>
+                <span class="act-text">${a.text}</span>
+                <span class="act-time">${timeAgo(a.time)}</span>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      ` : ''}
+    </div>
+  `;
+}
+
+function renderHero(g) {
+  const bg = g.background || g.cover || '';
+  const bgStyle = bg ? `background-image:url('${bg}')` : '';
+  const exp = gameExperiences(g.id);
+  const lastExp = exp[0];
+  const totalH = gameHours(g.id);
+  return `
+    <div class="hero-card" style="${bgStyle}" data-game-id="${g.id}">
+      <div class="hero-content">
+        <div class="hero-label">Continue Playing</div>
+        <div class="hero-title">${esc(g.title)}</div>
+        <div class="hero-meta">
+          <span>${lastExp && lastExp.startedAt ? 'Last played ' + timeAgo(lastExp.startedAt) : 'No sessions yet'}</span>
+          ${totalH ? `<span>· ${totalH} hours logged</span>` : ''}
+          ${g.platforms && g.platforms.length ? `<span>· ${esc(g.platforms.join(', '))}</span>` : ''}
+        </div>
+        <div class="hero-actions">
+          <button class="btn btn-play" data-action="open-game" data-id="${g.id}">${ICONS.play} View Game</button>
+          <button class="btn" style="background:rgba(255,255,255,0.12);color:#fff" data-action="add-exp" data-id="${g.id}">+ Log Session</button>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderCoverSm(g, index = 0) {
+  const cover = g.cover
+    ? `<div class="cover-img" style="background-image:url('${g.cover}')"></div>`
+    : `<div class="cover-img placeholder" style="display:flex;align-items:center;justify-content:center;color:var(--text-muted);font-weight:800">${initials(g.title)}</div>`;
+  return `
+    <div class="cover-sm" style="--i:${index}" data-action="open-game" data-id="${g.id}" data-ctx-game="${g.id}">
+      ${cover}
+      <div class="cover-title">${esc(g.title)}</div>
+    </div>
+  `;
+}
+
+/* ============================================================
+   RENDER: LIBRARY — با نوار حروف الفبا و فیلترهای Steam-like
+============================================================ */
+function getFilteredGames() {
+  let list = [...state.games];
+  if (state.libraryStatus !== 'all') {
+    list = list.filter(g => g.status === state.libraryStatus);
+  }
+  const q = state.search.trim().toLowerCase();
+  if (q) {
+    list = list.filter(g =>
+      (g.title || '').toLowerCase().includes(q) ||
+      (g.genres || []).some(x => x.toLowerCase().includes(q)) ||
+      (g.platforms || []).some(x => x.toLowerCase().includes(q))
+    );
+  }
+  const sort = state.librarySort;
+  list.sort((a, b) => {
+    switch (sort) {
+      case 'title-asc': return (a.title || '').localeCompare(b.title || '');
+      case 'title-desc': return (b.title || '').localeCompare(a.title || '');
+      case 'score-desc': return (b.personalScore || 0) - (a.personalScore || 0);
+      case 'score-asc': return (a.personalScore || 0) - (b.personalScore || 0);
+      case 'hours-desc': return gameHours(b.id) - gameHours(a.id);
+      case 'updated-desc': return (b.updatedAt || '').localeCompare(a.updatedAt || '');
+      case 'updated-asc': return (a.updatedAt || '').localeCompare(b.updatedAt || '');
+      default: return 0;
+    }
+  });
+  return list;
+}
+
+function renderLibrary() {
+  const counts = { all: state.games.length };
+  ['playing','completed','backlog','paused','dropped'].forEach(s => {
+    counts[s] = state.games.filter(g => g.status === s).length;
+  });
+  const tabs = [
+    { id: 'all', label: 'All' },
+    { id: 'playing', label: 'Playing' },
+    { id: 'completed', label: 'Completed' },
+    { id: 'backlog', label: 'Backlog' },
+    { id: 'paused', label: 'Paused' },
+    { id: 'dropped', label: 'Dropped' },
+  ];
+  const list = getFilteredGames();
+  const view = state.libraryView;
+
+  // Recently played — 6 بازی آخر (برای نوار بالا)
+  const recent = [...state.games]
+    .filter(g => g.status === 'playing' || g.status === 'completed')
+    .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''))
+    .slice(0, 8);
+
+  // حروف الفبا — فقط حروفی که بازی دارند
+  const letters = new Set();
+  list.forEach(g => {
+    const first = (g.title || '?').trim().charAt(0).toUpperCase();
+    letters.add(/[A-Z]/.test(first) ? first : '#');
+  });
+  const allLetters = ['A','B','C','D','E','F','G','H','I','J','K','L','M','N','O','P','Q','R','S','T','U','V','W','X','Y','Z','#'];
+
+  return `
+    <div class="page">
+      <div class="page-header">
+        <div>
+          <div class="page-title">Library</div>
+          <div class="page-subtitle">${state.games.length} games in your archive</div>
+        </div>
+      </div>
+
+      ${recent.length ? `
+        <div class="recent-bar">
+          ${recent.map(g => `
+            <div class="recent-card" data-action="open-game" data-id="${g.id}">
+              <div class="r-cover" style="${g.cover ? `background-image:url('${g.cover}')` : 'background:linear-gradient(135deg,#2a3442,#1a2028)'}"></div>
+              <div class="r-name">${esc(g.title)}</div>
+            </div>
+          `).join('')}
+        </div>
+      ` : ''}
+
+      <div class="library-toolbar">
+        <div class="tabs">
+          ${tabs.map(t => `
+            <button class="tab ${state.libraryStatus === t.id ? 'active' : ''}" data-status="${t.id}">
+              ${t.label}
+              <span class="tab-count">${counts[t.id]}</span>
+            </button>
+          `).join('')}
+        </div>
+        <div class="toolbar-right">
+          <select class="select" id="sortSelect">
+            <option value="updated-desc" ${state.librarySort === 'updated-desc' ? 'selected' : ''}>Recently updated</option>
+            <option value="title-asc" ${state.librarySort === 'title-asc' ? 'selected' : ''}>Title A → Z</option>
+            <option value="title-desc" ${state.librarySort === 'title-desc' ? 'selected' : ''}>Title Z → A</option>
+            <option value="score-desc" ${state.librarySort === 'score-desc' ? 'selected' : ''}>Score high → low</option>
+            <option value="hours-desc" ${state.librarySort === 'hours-desc' ? 'selected' : ''}>Hours played</option>
+          </select>
+          <div class="view-toggle">
+            <button class="${view === 'grid' ? 'active' : ''}" data-view="grid" data-tip="Grid view">${ICONS.grid}</button>
+            <button class="${view === 'list' ? 'active' : ''}" data-view="list" data-tip="List view">${ICONS.list}</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- نوار حروف الفبا — مثل Steam -->
+      ${list.length > 6 ? `
+        <div class="alpha-bar" id="alphaBar">
+          ${allLetters.map(l => `
+            <button class="alpha-btn ${letters.has(l) ? '' : 'disabled'}" data-alpha="${l}" ${letters.has(l) ? '' : 'disabled'}>${l}</button>
+          `).join('')}
+        </div>
+      ` : ''}
+
+      ${list.length === 0 ? `
+        <div class="empty-state">
+          <div class="empty-icon">🔍</div>
+          <h3>No games match</h3>
+          <p>${state.search ? 'Try a different search term.' : 'No games in this status yet.'}</p>
+        </div>
+      ` : view === 'grid' ? renderCoverGrid(list) : renderCompactList(list)}
+    </div>
+  `;
+}
+
+function renderCoverGrid(list) {
+  // اگر مرتب‌سازی الفبایی است، گروه‌بندی بر اساس حرف
+  const groupByLetter = state.librarySort === 'title-asc' || state.librarySort === 'title-desc';
+  const gridClass = 'cover-grid' + (state.librarySize === 'sm' ? ' size-sm' : state.librarySize === 'lg' ? ' size-lg' : '');
+
+  const renderCard = (g, i) => {
+    const cover = g.cover
+      ? `<div class="cover-img" style="background-image:url('${g.cover}')"></div>`
+      : `<div class="cover-img placeholder">${initials(g.title)}</div>`;
+    const score = g.personalScore != null
+      ? `${renderStars(g.personalScore)}<span>${g.personalScore}</span>`
+      : '';
+    return `
+      <div class="cover-card ${g.status === 'backlog' ? 'backlog' : ''}" style="--i:${i}" data-action="open-game" data-id="${g.id}" data-ctx-game="${g.id}">
+        <div class="cover-wrap">
+          ${cover}
+          <div class="cover-bottom">
+            <div class="cover-bottom-title">${esc(g.title)}</div>
+          </div>
+          <div class="quick-actions">
+            <button class="icon-btn" data-quick-edit="${g.id}" data-tip="Edit">${ICONS.edit}</button>
+            <button class="icon-btn" data-quick-ctx="${g.id}" data-tip="More">${ICONS.dots}</button>
+          </div>
+        </div>
+        <div class="cover-title">${esc(g.title)}</div>
+        <div class="cover-meta">
+          <span class="status-dot ${g.status}"></span>
+          ${score}
+        </div>
+      </div>
+    `;
+  };
+
+  if (!groupByLetter) {
+    return `<div class="${gridClass}">${list.map(renderCard).join('')}</div>`;
+  }
+
+  // گروه‌بندی الفبایی
+  const groups = {};
+  list.forEach(g => {
+    const first = (g.title || '?').trim().charAt(0).toUpperCase();
+    const letter = /[A-Z]/.test(first) ? first : '#';
+    if (!groups[letter]) groups[letter] = [];
+    groups[letter].push(g);
+  });
+  const sortedLetters = Object.keys(groups).sort();
+  return sortedLetters.map(letter => `
+    <div class="alpha-section" data-alpha-section="${letter}">
+      <div class="alpha-letter">${letter}</div>
+      <div class="${gridClass}">
+        ${groups[letter].map(renderCard).join('')}
+      </div>
+    </div>
+  `).join('');
+}
+
+function renderCompactList(list) {
+  return `
+    <div class="compact-list">
+      ${list.map((g, i) => {
+        const cover = g.cover
+          ? `<div class="row-cover" style="background-image:url('${g.cover}')"></div>`
+          : `<div class="row-cover"></div>`;
+        const hours = gameHours(g.id);
+        return `
+          <div class="compact-row" style="--i:${i}" data-action="open-game" data-id="${g.id}" data-ctx-game="${g.id}">
+            ${cover}
+            <div class="row-title">${esc(g.title)}</div>
+            <div class="row-meta">${g.platforms && g.platforms.length ? esc(g.platforms[0]) : '—'}</div>
+            <div class="row-meta">${hours ? hours + 'h' : '—'}</div>
+            <div class="row-score">${g.personalScore != null ? g.personalScore : '—'}</div>
+            <span class="status-dot ${g.status}"></span>
+          </div>
+        `;
+      }).join('')}
+    </div>
+  `;
+}
+
+/* ============================================================
+   RENDER: IPs
+============================================================ */
+function renderIps() {
+  const ips = [...state.ips].sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+  if (ips.length === 0) {
+    return `
+      <div class="page">
+        <div class="page-header">
+          <div>
+            <div class="page-title">IPs & Franchises</div>
+            <div class="page-subtitle">Group related games into franchises</div>
+          </div>
+          <button class="btn btn-primary" data-action="add-ip">${ICONS.plus}<span>Add IP</span></button>
+        </div>
+        <div class="empty-state">
+          <div class="empty-icon">🎞️</div>
+          <h3>No IPs yet</h3>
+          <p>An IP groups related games — like "Call of Duty" or "The Witcher".</p>
+          <button class="btn btn-primary" data-action="add-ip">${ICONS.plus}<span>Create First IP</span></button>
+        </div>
+      </div>
+    `;
+  }
+  const gridClass = 'cover-grid' + (state.librarySize === 'sm' ? ' size-sm' : state.librarySize === 'lg' ? ' size-lg' : '');
+  return `
+    <div class="page">
+      <div class="page-header">
+        <div>
+          <div class="page-title">IPs & Franchises</div>
+          <div class="page-subtitle">${ips.length} IP${ips.length === 1 ? '' : 's'}</div>
+        </div>
+        <button class="btn btn-primary" data-action="add-ip">${ICONS.plus}<span>Add IP</span></button>
+      </div>
+      <div class="${gridClass}">
+        ${ips.map((ip, i) => {
+          const games = ipGames(ip.id);
+          const cover = ip.cover
+            ? `<div class="cover-img" style="background-image:url('${ip.cover}')"></div>`
+            : `<div class="cover-img placeholder">${initials(ip.name)}</div>`;
+          return `
+            <div class="cover-card" style="--i:${i}" data-action="open-ip" data-id="${ip.id}">
+              <div class="cover-wrap">
+                ${cover}
+                <div class="cover-bottom">
+                  <div class="cover-bottom-title">${esc(ip.name)}</div>
+                </div>
+              </div>
+              <div class="cover-title">${esc(ip.name)}</div>
+              <div class="cover-meta"><span>${games.length} game${games.length === 1 ? '' : 's'}</span></div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    </div>
+  `;
+}
+
+function renderIpDetail() {
+  const ip = state.ips.find(x => x.id === state.currentIpId);
+  if (!ip) {
+    return `<div class="page"><div class="empty-state"><h3>IP not found</h3></div></div>`;
+  }
+  const games = ipGames(ip.id).sort((a, b) => (a.title || '').localeCompare(b.title || ''));
+  const totalHours = games.reduce((s, g) => s + gameHours(g.id), 0);
+  const scored = games.filter(g => g.personalScore != null);
+  const avgScore = scored.length ? (scored.reduce((s, g) => s + g.personalScore, 0) / scored.length).toFixed(1) : '—';
+  const bg = ip.background || (games[0] && games[0].background) || ip.cover || '';
+  const bgStyle = bg ? `background-image:url('${bg}')` : '';
+  const cover = ip.cover
+    ? `<div class="game-detail-cover" style="background-image:url('${ip.cover}')"></div>`
+    : `<div class="game-detail-cover placeholder">${initials(ip.name)}</div>`;
+
+  return `
+    <div class="game-detail">
+      <div class="game-detail-bg" style="${bgStyle}"></div>
+      <div class="game-detail-inner">
+        <div class="breadcrumb">
+          <a href="#/dashboard">Home</a><span class="sep">/</span>
+          <a href="#/ips">IPs</a><span class="sep">/</span>
+          <span class="current">${esc(ip.name)}</span>
+        </div>
+        <button class="back-btn" data-action="back-ips">${ICONS.back} Back to IPs</button>
+
+        <div class="game-detail-header">
+          ${cover}
+          <div class="game-detail-info">
+            <div class="game-detail-title">${esc(ip.name)}</div>
+            <div class="game-detail-meta">
+              <span>${games.length} game${games.length === 1 ? '' : 's'}</span>
+              ${totalHours ? `<span class="sep">·</span><span>${totalHours} hours logged</span>` : ''}
+              ${avgScore !== '—' ? `<span class="sep">·</span><span>Avg ${avgScore}</span>` : ''}
+            </div>
+            ${ip.description ? `<div class="notes-text" style="margin-bottom:14px;color:var(--text-secondary)">${esc(ip.description)}</div>` : ''}
+            <div class="game-detail-actions">
+              <button class="btn btn-play" data-action="add-game-to-ip" data-id="${ip.id}">${ICONS.plus} Add Game</button>
+              <button class="btn btn-ghost" style="background:var(--bg-elevated)" data-action="edit-ip" data-id="${ip.id}">${ICONS.edit} Edit</button>
+              <button class="btn btn-danger" data-action="delete-ip" data-id="${ip.id}">${ICONS.trash} Delete</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="section">
+          <div class="section-header"><div class="section-title">Games in this IP</div></div>
+          ${games.length === 0 ? `
+            <div class="empty-state" style="padding:40px 20px">
+              <div class="empty-icon">🎮</div>
+              <h3>No games yet</h3>
+              <p>Add games to this IP or edit an existing game to link it.</p>
+            </div>
+          ` : renderCoverGrid(games)}
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+/* ============================================================
+   RENDER: HISTORY
+============================================================ */
+function renderHistory() {
+  const experiences = [...state.experiences].sort((a, b) => (b.startedAt || '').localeCompare(a.startedAt || ''));
+  const totalHours = experiences.reduce((s, e) => s + (Number(e.hours) || 0), 0);
+  const completedCount = state.games.filter(g => g.status === 'completed').length;
+
+  if (experiences.length === 0) {
+    return `
+      <div class="page">
+        <div class="page-header"><div><div class="page-title">Gaming History</div><div class="page-subtitle">Every session you've logged</div></div></div>
+        <div class="empty-state">
+          <div class="empty-icon">📜</div>
+          <h3>No experiences logged yet</h3>
+          <p>Open a game and log a session to start building your history.</p>
+        </div>
+      </div>
+    `;
+  }
+  return `
+    <div class="page">
+      <div class="page-header">
+        <div>
+          <div class="page-title">Gaming History</div>
+          <div class="page-subtitle">${experiences.length} sessions · ${totalHours} hours · ${completedCount} completed</div>
+        </div>
+      </div>
+      <div class="exp-list">
+        ${experiences.map((e, i) => {
+          const g = state.games.find(x => x.id === e.gameId);
+          if (!g) return '';
+          const cover = g.cover
+            ? `<div class="row-cover" style="background-image:url('${g.cover}');width:40px;height:56px"></div>`
+            : `<div class="row-cover" style="width:40px;height:56px"></div>`;
+          return `
+            <div class="exp-item" style="display:flex;gap:14px;align-items:flex-start;--i:${i}" data-action="open-game" data-id="${g.id}">
+              ${cover}
+              <div style="flex:1;min-width:0">
+                <div class="exp-head">
+                  <div class="exp-date">${esc(g.title)}</div>
+                  <div class="exp-badges">
+                    ${e.isReplay ? '<span class="badge replay">Replay</span>' : ''}
+                    ${e.finishedAt ? '<span class="badge">Completed</span>' : '<span class="badge" style="background:rgba(87,203,222,0.12);color:var(--status-playing)">In progress</span>'}
+                  </div>
+                </div>
+                <div class="exp-meta">
+                  ${e.startedAt ? `<span>Started ${formatDate(e.startedAt)}</span>` : ''}
+                  ${e.finishedAt ? `<span>Finished ${formatDate(e.finishedAt)}</span>` : ''}
+                  ${e.hours ? `<span>${e.hours} hours</span>` : ''}
+                </div>
+                ${e.notes ? `<div class="exp-notes">${esc(e.notes)}</div>` : ''}
+              </div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    </div>
+  `;
+}
+
+/* ============================================================
+   RENDER: BACKLOG
+============================================================ */
+function renderBacklog() {
+  const list = state.games.filter(g => g.status === 'backlog').sort((a, b) => (a.title || '').localeCompare(b.title || ''));
+  return `
+    <div class="page">
+      <div class="page-header">
+        <div><div class="page-title">Backlog</div><div class="page-subtitle">${list.length} games waiting to be experienced</div></div>
+      </div>
+      ${list.length === 0 ? `
+        <div class="empty-state">
+          <div class="empty-icon">📦</div>
+          <h3>Backlog is empty</h3>
+          <p>Games marked as Backlog will appear here.</p>
+        </div>
+      ` : renderCoverGrid(list)}
+    </div>
+  `;
+}
+
+/* ============================================================
+   RENDER: STATISTICS — با نمودار Playtime
+============================================================ */
+function renderStatistics() {
+  if (state.games.length === 0) {
+    return `
+      <div class="page">
+        <div class="page-header"><div><div class="page-title">Statistics</div></div></div>
+        <div class="empty-state">
+          <div class="empty-icon">📊</div>
+          <h3>No data yet</h3>
+          <p>Add some games to see your statistics.</p>
+        </div>
+      </div>
+    `;
+  }
+  const totalGames = state.games.length;
+  const totalHours = state.experiences.reduce((s, e) => s + (Number(e.hours) || 0), 0);
+  const completedCount = state.games.filter(g => g.status === 'completed').length;
+  const scored = state.games.filter(g => g.personalScore != null);
+  const avgScore = scored.length ? (scored.reduce((s, g) => s + g.personalScore, 0) / scored.length).toFixed(1) : '—';
+
+  const statusCounts = {};
+  state.games.forEach(g => { statusCounts[g.status] = (statusCounts[g.status] || 0) + 1; });
+  const statusMax = Math.max(1, ...Object.values(statusCounts));
+
+  const genreCounts = {};
+  state.games.forEach(g => (g.genres || []).forEach(genre => { genreCounts[genre] = (genreCounts[genre] || 0) + 1; }));
+  const genreEntries = Object.entries(genreCounts).sort((a, b) => b[1] - a[1]).slice(0, 8);
+  const genreMax = Math.max(1, ...genreEntries.map(e => e[1]));
+
+  const platformCounts = {};
+  state.games.forEach(g => (g.platforms || []).forEach(p => { platformCounts[p] = (platformCounts[p] || 0) + 1; }));
+  const platformEntries = Object.entries(platformCounts).sort((a, b) => b[1] - a[1]);
+  const platformMax = Math.max(1, ...platformEntries.map(e => e[1]));
+
+  const scoreBuckets = { '0-4': 0, '5-6': 0, '7-8': 0, '9-10': 0 };
+  scored.forEach(g => {
+    const s = g.personalScore;
+    if (s <= 4) scoreBuckets['0-4']++;
+    else if (s <= 6) scoreBuckets['5-6']++;
+    else if (s <= 8) scoreBuckets['7-8']++;
+    else scoreBuckets['9-10']++;
+  });
+  const scoreMax = Math.max(1, ...Object.values(scoreBuckets));
+
+  const ipEntries = state.ips
+    .map(ip => ({ ip, count: ipGames(ip.id).length }))
+    .filter(x => x.count > 0)
+    .sort((a, b) => b.count - a.count)
+    .slice(0, 8);
+  const ipMax = Math.max(1, ...ipEntries.map(e => e.count));
+
+  // نمودار Playtime — ۱۲ ماه اخیر (ساعت به ازای ماه)
+  const playtimeByMonth = {};
+  const now = new Date();
+  for (let i = 11; i >= 0; i--) {
+    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    playtimeByMonth[`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`] = 0;
+  }
+  state.experiences.forEach(e => {
+    if (e.startedAt && e.hours) {
+      const key = e.startedAt.slice(0, 7);
+      if (key in playtimeByMonth) playtimeByMonth[key] += Number(e.hours) || 0;
+    }
+  });
+  const playtimeEntries = Object.entries(playtimeByMonth);
+  const playtimeMax = Math.max(1, ...playtimeEntries.map(e => e[1]));
+
+  return `
+    <div class="page">
+      <div class="page-header">
+        <div><div class="page-title">Statistics</div><div class="page-subtitle">Insights into your gaming history</div></div>
+      </div>
+
+      <div class="stat-grid">
+        <div class="stat-card" style="--i:0"><div class="stat-value" data-counter="${totalGames}">0</div><div class="stat-label">Total Games</div></div>
+        <div class="stat-card" style="--i:1"><div class="stat-value" data-counter="${totalHours}">0</div><div class="stat-label">Hours Logged</div></div>
+        <div class="stat-card" style="--i:2"><div class="stat-value" data-counter="${completedCount}">0</div><div class="stat-label">Completed</div></div>
+        <div class="stat-card" style="--i:3"><div class="stat-value" ${avgScore !== '—' ? `data-counter="${avgScore}"` : ''}>${avgScore === '—' ? '—' : '0'}</div><div class="stat-label">Avg. Score</div></div>
+      </div>
+
+      ${totalHours > 0 ? `
+        <div class="stat-section" style="--i:0">
+          <h3>Playtime — Last 12 Months</h3>
+          <div class="playtime-chart">
+            ${playtimeEntries.map(([month, hours]) => {
+              const h = Math.max(2, (hours / playtimeMax) * 100);
+              const [y, m] = month.split('-');
+              const label = new Date(y, m - 1).toLocaleDateString('en-US', { month: 'short', year: '2-digit' });
+              return `<div class="playtime-bar" style="height:${h}%" data-label="${label}: ${hours}h"></div>`;
+            }).join('')}
+          </div>
+        </div>
+      ` : ''}
+
+      <div class="stat-section" style="--i:1">
+        <h3>Status Distribution</h3>
+        ${Object.entries(statusCounts).sort((a,b) => b[1]-a[1]).map(([status, count]) => `
+          <div class="stat-bar">
+            <div class="stat-bar-label">${statusLabel(status)}</div>
+            <div class="stat-bar-track"><div class="stat-bar-fill" data-width="${(count/statusMax)*100}" style="background:var(--status-${status})"></div></div>
+            <div class="stat-bar-value">${count}</div>
+          </div>
+        `).join('')}
+      </div>
+
+      ${genreEntries.length ? `
+        <div class="stat-section" style="--i:2">
+          <h3>Top Genres</h3>
+          ${genreEntries.map(([genre, count]) => `
+            <div class="stat-bar">
+              <div class="stat-bar-label">${esc(genre)}</div>
+              <div class="stat-bar-track"><div class="stat-bar-fill" data-width="${(count/genreMax)*100}"></div></div>
+              <div class="stat-bar-value">${count}</div>
+            </div>
+          `).join('')}
+        </div>
+      ` : ''}
+
+      ${platformEntries.length ? `
+        <div class="stat-section" style="--i:3">
+          <h3>Platforms</h3>
+          ${platformEntries.map(([platform, count]) => `
+            <div class="stat-bar">
+              <div class="stat-bar-label">${esc(platform)}</div>
+              <div class="stat-bar-track"><div class="stat-bar-fill" data-width="${(count/platformMax)*100}"></div></div>
+              <div class="stat-bar-value">${count}</div>
+            </div>
+          `).join('')}
+        </div>
+      ` : ''}
+
+      ${ipEntries.length ? `
+        <div class="stat-section" style="--i:4">
+          <h3>Top IPs</h3>
+          ${ipEntries.map(({ ip, count }) => `
+            <div class="stat-bar">
+              <div class="stat-bar-label">${esc(ip.name)}</div>
+              <div class="stat-bar-track"><div class="stat-bar-fill" data-width="${(count/ipMax)*100}"></div></div>
+              <div class="stat-bar-value">${count}</div>
+            </div>
+          `).join('')}
+        </div>
+      ` : ''}
+
+      ${scored.length ? `
+        <div class="stat-section" style="--i:5">
+          <h3>Score Distribution</h3>
+          ${Object.entries(scoreBuckets).map(([bucket, count]) => `
+            <div class="stat-bar">
+              <div class="stat-bar-label">${bucket}</div>
+              <div class="stat-bar-track"><div class="stat-bar-fill" data-width="${(count/scoreMax)*100}"></div></div>
+              <div class="stat-bar-value">${count}</div>
+            </div>
+          `).join('')}
+        </div>
+      ` : ''}
+    </div>
+  `;
+}
+
+/* ============================================================
+   RENDER: SETTINGS — با اسلایدر اندازه گرید
+============================================================ */
+function renderSettings() {
+  return `
+    <div class="page">
+      <div class="page-header"><div><div class="page-title">Settings</div><div class="page-subtitle">Manage your archive</div></div></div>
+
+      <div class="settings-section" style="--i:0">
+        <h3>Appearance</h3>
+        <p>Customize the look of your library.</p>
+        <div class="grid-size-control">
+          <span>Grid Size</span>
+          <input type="range" id="gridSizeSlider" min="0" max="2" step="1" value="${state.librarySize === 'sm' ? 0 : state.librarySize === 'lg' ? 2 : 1}">
+          <span id="gridSizeLabel">${state.librarySize === 'sm' ? 'Small' : state.librarySize === 'lg' ? 'Large' : 'Medium'}</span>
+        </div>
+      </div>
+
+      <div class="settings-section" style="--i:1">
+        <h3>Export Archive</h3>
+        <p>Download a complete JSON backup of all your games, experiences, IPs, and metadata.</p>
+        <div class="settings-actions">
+          <button class="btn btn-primary" data-action="export">Export JSON</button>
+        </div>
+      </div>
+
+      <div class="settings-section" style="--i:2">
+        <h3>Import Archive</h3>
+        <p>Restore from a previously exported JSON file. This will replace all current data.</p>
+        <div class="settings-actions">
+          <label class="btn btn-ghost" style="background:var(--bg-overlay)">
+            Import JSON
+            <input type="file" id="importFile" accept="application/json" style="display:none">
+          </label>
+        </div>
+      </div>
+
+      <div class="settings-section" style="--i:3">
+        <h3>Danger Zone</h3>
+        <p>Permanently delete all games, experiences, and IPs. This cannot be undone.</p>
+        <div class="settings-actions">
+          <button class="btn btn-danger" data-action="clear-all">Clear All Data</button>
+        </div>
+      </div>
+
+      <div class="settings-section" style="--i:4">
+        <h3>About</h3>
+        <p>Game Archive — a personal, offline-first archive for your gaming history. No accounts, no cloud, no launcher. Just your collection.</p>
+      </div>
+    </div>
+  `;
+}
+
+/* ============================================================
+   RENDER: GAME DETAIL — با تب‌های Steam-like
+============================================================ */
+function renderGameDetail() {
+  const g = state.games.find(x => x.id === state.currentGameId);
+  if (!g) {
+    return `<div class="page"><div class="empty-state"><h3>Game not found</h3></div></div>`;
+  }
+  const bg = g.background || g.cover || '';
+  const bgStyle = bg ? `background-image:url('${bg}')` : '';
+  const cover = g.cover
+    ? `<div class="game-detail-cover" style="background-image:url('${g.cover}')"></div>`
+    : `<div class="game-detail-cover placeholder">${initials(g.title)}</div>`;
+  const exps = gameExperiences(g.id);
+  const totalH = gameHours(g.id);
+  const ip = g.ipId ? state.ips.find(x => x.id === g.ipId) : null;
+
+  const metaParts = [];
+  if (g.platforms && g.platforms.length) metaParts.push(esc(g.platforms.join(', ')));
+  if (g.edition) metaParts.push(esc(g.edition));
+  if (g.genres && g.genres.length) metaParts.push(esc(g.genres.join(', ')));
+
+  const tab = state.currentGameTab;
+
+  return `
+    <div class="game-detail">
+      <div class="game-detail-bg" style="${bgStyle}"></div>
+      <div class="game-detail-inner">
+        <div class="breadcrumb">
+          <a href="#/dashboard">Home</a><span class="sep">/</span>
+          <a href="#/library">Library</a><span class="sep">/</span>
+          <span class="current">${esc(g.title)}</span>
+        </div>
+        <button class="back-btn" data-action="back">${ICONS.back} Back to Library</button>
+
+        <div class="game-detail-header">
+          ${cover}
+          <div class="game-detail-info">
+            <div class="game-detail-title">${esc(g.title)}</div>
+            ${metaParts.length ? `<div class="game-detail-meta">${metaParts.join('<span class="sep">·</span>')}</div>` : ''}
+            <div class="game-detail-status">
+              <span class="status-dot ${g.status}"></span>
+              <span>${statusLabel(g.status)}</span>
+              ${g.personalScore != null ? `<span class="score">${g.personalScore} / 10</span>` : ''}
+              ${totalH ? `<span class="score">${totalH}h logged</span>` : ''}
+            </div>
+            <div class="game-detail-actions">
+              <button class="btn-play" data-action="add-exp" data-id="${g.id}">${ICONS.play} Log Session</button>
+              <button class="btn btn-ghost" style="background:var(--bg-elevated)" data-action="edit-game" data-id="${g.id}">${ICONS.edit} Edit</button>
+              <button class="btn btn-danger" data-action="delete-game" data-id="${g.id}">${ICONS.trash} Delete</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- تب‌ها — مثل Steam -->
+        <div class="game-tabs">
+          <button class="game-tab ${tab === 'overview' ? 'active' : ''}" data-game-tab="overview">Overview</button>
+          <button class="game-tab ${tab === 'sessions' ? 'active' : ''}" data-game-tab="sessions">Sessions (${exps.length})</button>
+          <button class="game-tab ${tab === 'notes' ? 'active' : ''}" data-game-tab="notes">Notes</button>
+        </div>
+
+        ${tab === 'overview' ? renderGameOverviewTab(g, exps, totalH, ip) : ''}
+        ${tab === 'sessions' ? renderGameSessionsTab(g, exps) : ''}
+        ${tab === 'notes' ? renderGameNotesTab(g) : ''}
+      </div>
+    </div>
+  `;
+}
+
+function renderGameOverviewTab(g, exps, totalH, ip) {
+  // دستاوردهای فرضی — بر اساس تعداد تجربه‌ها و ساعت‌ها
+  const achievements = [];
+  if (exps.length >= 1) achievements.push({ icon: '🎮', label: 'First Session', unlocked: true });
+  if (exps.length >= 5) achievements.push({ icon: '🔥', label: '5 Sessions', unlocked: true });
+  if (exps.length >= 10) achievements.push({ icon: '⚡', label: '10 Sessions', unlocked: true });
+  if (totalH >= 10) achievements.push({ icon: '⏰', label: '10 Hours', unlocked: true });
+  if (totalH >= 50) achievements.push({ icon: '🏆', label: '50 Hours', unlocked: true });
+  if (totalH >= 100) achievements.push({ icon: '👑', label: '100 Hours', unlocked: true });
+  if (g.personalScore >= 9) achievements.push({ icon: '⭐', label: 'Masterpiece', unlocked: true });
+  if (g.status === 'completed') achievements.push({ icon: '✅', label: 'Completed', unlocked: true });
+  if (exps.some(e => e.isReplay)) achievements.push({ icon: '🔁', label: 'Replay', unlocked: true });
+  if (g.notes) achievements.push({ icon: '📝', label: 'Note Keeper', unlocked: true });
+
+  // پر کردن تا ۱۲ دستاورد با قفل
+  while (achievements.length < 12) {
+    achievements.push({ icon: '🔒', label: 'Locked', unlocked: false });
+  }
+
+  return `
+    <div class="tab-pane">
+      <div class="game-detail-body">
+        <div>
+          <div class="detail-card">
+            <h3>Recent Sessions</h3>
+            ${exps.length === 0 ? `
+              <p style="color:var(--text-secondary);font-size:13.5px">No sessions logged yet. Click "Log Session" to start tracking.</p>
+            ` : `
+              <div class="exp-list">
+                ${exps.slice(0, 3).map((e, i) => `
+                  <div class="exp-item" style="--i:${i}">
+                    <div class="exp-head">
+                      <div class="exp-date">${e.startedAt ? formatDate(e.startedAt) : 'Unknown date'}${e.finishedAt ? ' → ' + formatDate(e.finishedAt) : ''}</div>
+                      <div class="exp-badges">
+                        ${e.isReplay ? '<span class="badge replay">Replay</span>' : ''}
+                        ${e.finishedAt ? '<span class="badge">Completed</span>' : ''}
+                      </div>
+                    </div>
+                    <div class="exp-meta">
+                      ${e.hours ? `<span>${e.hours} hours</span>` : '<span>No hours logged</span>'}
+                    </div>
+                    ${e.notes ? `<div class="exp-notes">${esc(e.notes)}</div>` : ''}
+                  </div>
+                `).join('')}
+              </div>
+            `}
+          </div>
+
+          ${achievements.length ? `
+            <div class="detail-card">
+              <h3>Achievements</h3>
+              <div class="achievements-grid">
+                ${achievements.map(a => `
+                  <div class="ach-badge ${a.unlocked ? '' : 'locked'}" data-tip="${a.label}">${a.icon}</div>
+                `).join('')}
+              </div>
+            </div>
+          ` : ''}
+        </div>
+        <div>
+          <div class="detail-card">
+            <h3>Details</h3>
+            <div style="display:flex;flex-direction:column;gap:8px;font-size:13px">
+              ${ip ? `<div><span style="color:var(--text-muted)">IP:</span> <a href="#/ip/${ip.id}" style="color:var(--accent)">${esc(ip.name)}</a></div>` : ''}
+              ${g.platforms && g.platforms.length ? `<div><span style="color:var(--text-muted)">Platforms:</span> ${esc(g.platforms.join(', '))}</div>` : ''}
+              ${g.edition ? `<div><span style="color:var(--text-muted)">Edition:</span> ${esc(g.edition)}</div>` : ''}
+              ${g.genres && g.genres.length ? `<div><span style="color:var(--text-muted)">Genres:</span> ${esc(g.genres.join(', '))}</div>` : ''}
+              ${g.createdAt ? `<div><span style="color:var(--text-muted)">Added:</span> ${formatDate(g.createdAt)}</div>` : ''}
+              ${totalH ? `<div><span style="color:var(--text-muted)">Total time:</span> ${totalH} hours</div>` : ''}
+            </div>
+          </div>
+          <div class="detail-card">
+            <h3>Quick Stats</h3>
+            <div style="display:flex;flex-direction:column;gap:8px;font-size:13px">
+              <div><span style="color:var(--text-muted)">Sessions:</span> ${exps.length}</div>
+              <div><span style="color:var(--text-muted)">Hours:</span> ${totalH}</div>
+              <div><span style="color:var(--text-muted)">Last played:</span> ${exps[0] && exps[0].startedAt ? timeAgo(exps[0].startedAt) : 'Never'}</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderGameSessionsTab(g, exps) {
+  return `
+    <div class="tab-pane">
+      <div class="detail-card">
+        <h3>All Sessions (${exps.length})</h3>
+        ${exps.length === 0 ? `
+          <p style="color:var(--text-secondary);font-size:13.5px">No sessions yet.</p>
+        ` : `
+          <div class="exp-list">
+            ${exps.map((e, i) => `
+              <div class="exp-item" style="--i:${i}">
+                <button class="exp-delete" data-action="delete-exp" data-id="${e.id}" title="Delete session">${ICONS.x}</button>
+                <div class="exp-head">
+                  <div class="exp-date">${e.startedAt ? formatDate(e.startedAt) : 'Unknown date'}${e.finishedAt ? ' → ' + formatDate(e.finishedAt) : ''}</div>
+                  <div class="exp-badges">
+                    ${e.isReplay ? '<span class="badge replay">Replay</span>' : ''}
+                    ${e.finishedAt ? '<span class="badge">Completed</span>' : ''}
+                  </div>
+                </div>
+                <div class="exp-meta">
+                  ${e.hours ? `<span>${e.hours} hours</span>` : '<span>No hours logged</span>'}
+                </div>
+                ${e.notes ? `<div class="exp-notes">${esc(e.notes)}</div>` : ''}
+              </div>
+            `).join('')}
+          </div>
+        `}
+      </div>
+    </div>
+  `;
+}
+
+function renderGameNotesTab(g) {
+  return `
+    <div class="tab-pane">
+      <div class="detail-card">
+        <h3>Personal Notes</h3>
+        ${g.notes ? `<div class="notes-text">${esc(g.notes)}</div>` : `<p style="color:var(--text-muted);font-size:13px">No notes yet. Click Edit to add your thoughts.</p>`}
+      </div>
+    </div>
+  `;
+}
+
+/* ============================================================
+   CONTENT EVENT WIRING
+============================================================ */
+function attachContentEvents() {
+  const c = document.getElementById('content');
+
+  c.querySelectorAll('[data-action]').forEach(el => {
+    el.addEventListener('click', (e) => {
+      const action = el.dataset.action;
+      const id = el.dataset.id;
+      if (action === 'open-game') navigate('game', { gameId: id });
+      else if (action === 'open-ip') navigate('ip', { ipId: id });
+      else if (action === 'add-game') openGameModal();
+      else if (action === 'add-ip') openIpModal();
+      else if (action === 'edit-game') { const g = state.games.find(x => x.id === id); if (g) openGameModal(g); }
+      else if (action === 'edit-ip') { const ip = state.ips.find(x => x.id === id); if (ip) openIpModal(ip); }
+      else if (action === 'delete-game') confirmDeleteGame(id);
+      else if (action === 'delete-ip') confirmDeleteIp(id);
+      else if (action === 'add-exp') openExperienceModal(id);
+      else if (action === 'delete-exp') { e.stopPropagation(); confirmDeleteExperience(id); }
+      else if (action === 'back') navigate('library');
+      else if (action === 'back-ips') navigate('ips');
+      else if (action === 'add-game-to-ip') openGameModal(null, id);
+      else if (action === 'export') exportData();
+      else if (action === 'clear-all') confirmClearAll();
+    });
+  });
+
+  c.querySelectorAll('[data-quick-edit]').forEach(el => {
+    el.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const g = state.games.find(x => x.id === el.dataset.quickEdit);
+      if (g) openGameModal(g);
+    });
+  });
+  c.querySelectorAll('[data-quick-ctx]').forEach(el => {
+    el.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const rect = el.getBoundingClientRect();
+      openContextMenu(el.dataset.quickCtx, rect.left, rect.bottom + 4);
+    });
+  });
+  c.querySelectorAll('[data-ctx-game]').forEach(el => {
+    el.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      openContextMenu(el.dataset.ctxGame, e.clientX, e.clientY);
+    });
+  });
+
+  c.querySelectorAll('[data-nav]').forEach(el => {
+    el.addEventListener('click', () => navigate(el.dataset.nav));
+  });
+  c.querySelectorAll('[data-status]').forEach(el => {
+    el.addEventListener('click', () => { state.libraryStatus = el.dataset.status; renderContent(); });
+  });
+
+  const sortSel = c.querySelector('#sortSelect');
+  if (sortSel) sortSel.addEventListener('change', () => { state.librarySort = sortSel.value; renderContent(); });
+
+  c.querySelectorAll('[data-view]').forEach(el => {
+    el.addEventListener('click', () => { state.libraryView = el.dataset.view; renderContent(); });
+  });
+
+  // تب‌های صفحه بازی
+  c.querySelectorAll('[data-game-tab]').forEach(el => {
+    el.addEventListener('click', () => {
+      state.currentGameTab = el.dataset.gameTab;
+      renderContent();
+    });
+  });
+
+  // نوار حروف الفبا — پرش به بخش
+  c.querySelectorAll('[data-alpha]').forEach(el => {
+    el.addEventListener('click', () => {
+      const letter = el.dataset.alpha;
+      // اگر گروه‌بندی الفبایی فعال است، به بخش مربوطه اسکرول کن
+      const section = c.querySelector(`[data-alpha-section="${letter}"]`);
+      if (section) {
+        section.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      } else {
+        // اگر گروه‌بندی فعال نیست، بازی‌های آن حرف را فیلتر کن
+        const matching = state.games.filter(g => {
+          const first = (g.title || '?').trim().charAt(0).toUpperCase();
+          const l = /[A-Z]/.test(first) ? first : '#';
+          return l === letter;
+        });
+        if (matching.length) {
+          const first = matching[0];
+          navigate('game', { gameId: first.id });
+        }
+      }
+    });
+  });
+
+  const importInput = c.querySelector('#importFile');
+  if (importInput) {
+    importInput.addEventListener('change', async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      await importData(file);
+      importInput.value = '';
+    });
+  }
+
+  // اسلایدر اندازه گرید
+  const gridSlider = c.querySelector('#gridSizeSlider');
+  if (gridSlider) {
+    gridSlider.addEventListener('input', () => {
+      const v = +gridSlider.value;
+      state.librarySize = v === 0 ? 'sm' : v === 2 ? 'lg' : 'md';
+      const label = c.querySelector('#gridSizeLabel');
+      if (label) label.textContent = v === 0 ? 'Small' : v === 2 ? 'Large' : 'Medium';
+    });
+  }
+
+  c.onscroll = () => {
+    const max = c.scrollHeight - c.clientHeight;
+    const pct = max > 0 ? (c.scrollTop / max) * 100 : 0;
+    const bar = document.getElementById('scrollProgress');
+    if (bar) bar.style.width = pct + '%';
+  };
+}
+
+/* ============================================================
+   CONTEXT MENU
+============================================================ */
+function openContextMenu(gameId, x, y) {
+  const g = state.games.find(g => g.id === gameId);
+  if (!g) return;
+  closeContextMenu();
+
+  const statuses = ['playing','completed','backlog','paused','dropped'];
+  const statusItems = statuses
+    .filter(s => s !== g.status)
+    .map(s => `<div class="ctx-item" data-ctx-status="${s}" data-game-id="${gameId}">
+      <span class="status-dot ${s}"></span> Mark as ${statusLabel(s)}
+    </div>`).join('');
+
+  const html = `
+    <div class="ctx-item" data-ctx-open="${gameId}">${ICONS.library} Open</div>
+    <div class="ctx-item" data-ctx-edit="${gameId}">${ICONS.edit} Edit</div>
+    <div class="ctx-sep"></div>
+    ${statusItems}
+    <div class="ctx-sep"></div>
+    <div class="ctx-item danger" data-ctx-delete="${gameId}">${ICONS.trash} Delete</div>
+  `;
+  const root = document.getElementById('ctxRoot');
+  root.innerHTML = `<div class="context-menu" id="ctxMenu" style="left:${x}px;top:${y}px">${html}</div>`;
+  const menu = document.getElementById('ctxMenu');
+
+  requestAnimationFrame(() => {
+    const r = menu.getBoundingClientRect();
+    if (r.right > window.innerWidth - 10) menu.style.left = (window.innerWidth - r.width - 10) + 'px';
+    if (r.bottom > window.innerHeight - 10) menu.style.top = (window.innerHeight - r.height - 10) + 'px';
+  });
+
+  menu.querySelector('[data-ctx-open]')?.addEventListener('click', () => { closeContextMenu(); navigate('game', { gameId }); });
+  menu.querySelector('[data-ctx-edit]')?.addEventListener('click', () => { closeContextMenu(); openGameModal(g); });
+  menu.querySelector('[data-ctx-delete]')?.addEventListener('click', () => { closeContextMenu(); confirmDeleteGame(gameId); });
+  menu.querySelectorAll('[data-ctx-status]').forEach(el => {
+    el.addEventListener('click', async () => {
+      const s = el.dataset.ctxStatus;
+      await dbPut('games', { ...g, status: s, updatedAt: new Date().toISOString() });
+      await reloadData();
+      closeContextMenu();
+      render();
+      toast(`Marked as ${statusLabel(s)}`, 'success');
+    });
+  });
+
+  setTimeout(() => { document.addEventListener('click', closeContextMenu, { once: true }); }, 0);
+}
+function closeContextMenu() { document.getElementById('ctxRoot').innerHTML = ''; }
+
+/* ============================================================
+   COMMAND PALETTE
+============================================================ */
+function openCommandPalette() {
+  const pages = [
+    { label: 'Dashboard', route: 'dashboard' },
+    { label: 'Library', route: 'library' },
+    { label: 'IPs & Franchises', route: 'ips' },
+    { label: 'Gaming History', route: 'history' },
+    { label: 'Backlog', route: 'backlog' },
+    { label: 'Statistics', route: 'statistics' },
+    { label: 'Settings', route: 'settings' },
+  ];
+  const root = document.getElementById('cmdRoot');
+  root.innerHTML = `
+    <div class="cmd-backdrop" id="cmdBackdrop">
+      <div class="cmd-box">
+        <input class="cmd-input" id="cmdInput" placeholder="Type a command or search games..." autofocus>
+        <div class="cmd-results" id="cmdResults"></div>
+      </div>
+    </div>
+  `;
+  const backdrop = document.getElementById('cmdBackdrop');
+  const input = document.getElementById('cmdInput');
+  const results = document.getElementById('cmdResults');
+  backdrop.addEventListener('click', (e) => { if (e.target === backdrop) closeCommandPalette(); });
+
+  function buildResults(q) {
+    const query = q.trim().toLowerCase();
+    const items = [];
+    pages.forEach(p => { if (!query || p.label.toLowerCase().includes(query)) items.push({ label: p.label, type: 'Page', action: () => navigate(p.route) }); });
+    state.games.forEach(g => { if (!query || (g.title || '').toLowerCase().includes(query)) items.push({ label: g.title, type: 'Game', action: () => navigate('game', { gameId: g.id }) }); });
+    state.ips.forEach(ip => { if (!query || (ip.name || '').toLowerCase().includes(query)) items.push({ label: ip.name, type: 'IP', action: () => navigate('ip', { ipId: ip.id }) }); });
+    if (!query || 'add game new'.includes(query)) items.push({ label: 'Add new game', type: 'Action', action: () => openGameModal() });
+    if (!query || 'add ip'.includes(query)) items.push({ label: 'Add new IP', type: 'Action', action: () => openIpModal() });
+    return items.slice(0, 12);
+  }
+  let selectedIndex = 0;
+  let currentItems = buildResults('');
+  function renderResults() {
+    if (currentItems.length === 0) { results.innerHTML = `<div class="cmd-empty">No results</div>`; return; }
+    results.innerHTML = currentItems.map((item, i) => `
+      <div class="cmd-item ${i === selectedIndex ? 'selected' : ''}" data-idx="${i}">
+        <span>${esc(item.label)}</span>
+        <span class="cmd-type">${item.type}</span>
+      </div>
+    `).join('');
+    results.querySelectorAll('.cmd-item').forEach(el => {
+      el.addEventListener('click', () => { const item = currentItems[+el.dataset.idx]; closeCommandPalette(); item.action(); });
+    });
+  }
+  function update() { currentItems = buildResults(input.value); selectedIndex = 0; renderResults(); }
+  input.addEventListener('input', update);
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown') { e.preventDefault(); selectedIndex = Math.min(selectedIndex + 1, currentItems.length - 1); renderResults(); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); selectedIndex = Math.max(selectedIndex - 1, 0); renderResults(); }
+    else if (e.key === 'Enter') { e.preventDefault(); const item = currentItems[selectedIndex]; if (item) { closeCommandPalette(); item.action(); } }
+    else if (e.key === 'Escape') closeCommandPalette();
+  });
+  renderResults();
+  input.focus();
+}
+function closeCommandPalette() { document.getElementById('cmdRoot').innerHTML = ''; }
+
+/* ============================================================
+   MODALS: GAME ADD/EDIT
+============================================================ */
+const COMMON_PLATFORMS = ['PC', 'PlayStation', 'Xbox', 'Switch', 'Mobile', 'Mac', 'Linux', 'Other'];
+
+function openGameModal(game = null, presetIpId = null) {
+  const isEdit = !!game;
+  const g = game || {
+    title: '', cover: '', background: '', platforms: [], edition: '',
+    genres: [], status: 'playing', personalScore: null, notes: '',
+    ipId: presetIpId || null
+  };
+  const ipOptions = [...state.ips].sort((a, b) => a.name.localeCompare(b.name))
+    .map(ip => `<option value="${ip.id}" ${g.ipId === ip.id ? 'selected' : ''}>${esc(ip.name)}</option>`).join('');
+
+  const html = `
+    <div class="modal-header">
+      <h2>${isEdit ? 'Edit Game' : 'Add Game'}</h2>
+      <button class="modal-close" data-close>${ICONS.x}</button>
+    </div>
+    <form id="gameForm">
+      <div class="modal-body">
+        <div class="form-group">
+          <label>Title *</label>
+          <input class="input" name="title" required value="${esc(g.title)}" placeholder="e.g. Elden Ring" autofocus>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label>Cover Image</label>
+            <div class="image-input">
+              <div class="image-preview" id="coverPreview" style="${g.cover ? `background-image:url('${g.cover}');border-style:solid` : ''}">${g.cover ? '' : '2:3'}</div>
+              <label class="file-btn">Upload<input type="file" id="coverFile" accept="image/*"></label>
+              <input class="input" id="coverUrl" placeholder="or paste URL" value="${g.cover && g.cover.startsWith('http') ? esc(g.cover) : ''}" style="flex:1">
+            </div>
+          </div>
+          <div class="form-group">
+            <label>Background Image</label>
+            <div class="image-input">
+              <div class="image-preview wide" id="bgPreview" style="${g.background ? `background-image:url('${g.background}');border-style:solid` : ''}">${g.background ? '' : '16:9'}</div>
+              <label class="file-btn">Upload<input type="file" id="bgFile" accept="image/*"></label>
+            </div>
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label>Status</label>
+            <select name="status" class="input">
+              ${['playing','completed','backlog','paused','dropped'].map(s => `<option value="${s}" ${g.status === s ? 'selected' : ''}>${statusLabel(s)}</option>`).join('')}
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Personal Score (0-10)</label>
+            <input class="input" name="personalScore" type="number" min="0" max="10" step="0.5" value="${g.personalScore != null ? g.personalScore : ''}" placeholder="—">
+          </div>
+        </div>
+        <div class="form-group">
+          <label>IP / Franchise</label>
+          <select name="ipId" class="input" id="ipSelect">
+            <option value="">— None —</option>
+            ${ipOptions}
+            <option value="__new__">+ Create new IP...</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Platforms</label>
+          <div class="chips" id="platformChips">
+            ${COMMON_PLATFORMS.map(p => `<span class="chip ${(g.platforms || []).includes(p) ? 'selected' : ''}" data-platform="${p}">${p}</span>`).join('')}
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label>Edition</label>
+            <input class="input" name="edition" value="${esc(g.edition)}" placeholder="e.g. Deluxe Edition">
+          </div>
+          <div class="form-group">
+            <label>Genres</label>
+            <input class="input" name="genres" value="${esc((g.genres || []).join(', '))}" placeholder="Action, RPG, ...">
+          </div>
+        </div>
+        <div class="form-group">
+          <label>Notes</label>
+          <textarea name="notes" placeholder="Your thoughts, memories, review...">${esc(g.notes)}</textarea>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-ghost" data-close>Cancel</button>
+        <button type="submit" class="btn btn-primary">${isEdit ? 'Save Changes' : 'Add to Archive'}</button>
+      </div>
+    </form>
+  `;
+  showModal(html);
+
+  let coverData = g.cover || '';
+  let bgData = g.background || '';
+  let pendingNewIp = null;
+
+  const coverPreview = document.getElementById('coverPreview');
+  const bgPreview = document.getElementById('bgPreview');
+  const coverUrl = document.getElementById('coverUrl');
+
+  document.getElementById('coverFile').addEventListener('change', async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    coverData = await readFileAsDataURL(f);
+    coverPreview.style.backgroundImage = `url('${coverData}')`;
+    coverPreview.style.borderStyle = 'solid';
+    coverPreview.textContent = '';
+  });
+  coverUrl.addEventListener('input', () => {
+    const v = coverUrl.value.trim();
+    coverData = v;
+    if (v) {
+      coverPreview.style.backgroundImage = `url('${v}')`;
+      coverPreview.style.borderStyle = 'solid';
+      coverPreview.textContent = '';
+    } else {
+      coverPreview.style.backgroundImage = '';
+      coverPreview.style.borderStyle = 'dashed';
+      coverPreview.textContent = '2:3';
+    }
+  });
+  document.getElementById('bgFile').addEventListener('change', async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    bgData = await readFileAsDataURL(f);
+    bgPreview.style.backgroundImage = `url('${bgData}')`;
+    bgPreview.style.borderStyle = 'solid';
+    bgPreview.textContent = '';
+  });
+
+  const ipSelect = document.getElementById('ipSelect');
+  ipSelect.addEventListener('change', () => {
+    if (ipSelect.value === '__new__') {
+      const name = prompt('New IP name:');
+      if (!name || !name.trim()) { ipSelect.value = ''; return; }
+      pendingNewIp = { id: uid(), name: name.trim(), cover: '', background: '', description: '', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+      const opt = document.createElement('option');
+      opt.value = '__pending__';
+      opt.textContent = name.trim() + ' (new)';
+      ipSelect.insertBefore(opt, ipSelect.lastElementChild);
+      ipSelect.value = '__pending__';
+    }
+  });
+
+  const chips = document.getElementById('platformChips');
+  chips.querySelectorAll('.chip').forEach(chip => chip.addEventListener('click', () => chip.classList.toggle('selected')));
+
+  document.getElementById('gameForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const title = (fd.get('title') || '').trim();
+    if (!title) { toast('Title is required', 'error'); e.target.querySelector('[name=title]').classList.add('error'); return; }
+    const platforms = [...chips.querySelectorAll('.chip.selected')].map(c => c.dataset.platform);
+    const genresRaw = (fd.get('genres') || '').trim();
+    const genres = genresRaw ? genresRaw.split(',').map(s => s.trim()).filter(Boolean) : [];
+    const scoreRaw = fd.get('personalScore');
+    const personalScore = scoreRaw === '' ? null : Math.max(0, Math.min(10, Number(scoreRaw)));
+
+    let ipId = fd.get('ipId') || null;
+    if (ipId === '__pending__' && pendingNewIp) { await dbPut('ips', pendingNewIp); ipId = pendingNewIp.id; pendingNewIp = null; }
+    else if (ipId === '__new__') ipId = null;
+
+    const now = new Date().toISOString();
+    const obj = {
+      id: isEdit ? g.id : uid(),
+      title, cover: coverData, background: bgData, platforms,
+      edition: (fd.get('edition') || '').trim(), genres,
+      status: fd.get('status'), personalScore,
+      notes: (fd.get('notes') || '').trim(),
+      ipId: ipId || null,
+      createdAt: isEdit ? g.createdAt : now, updatedAt: now,
+    };
+    await dbPut('games', obj);
+    await reloadData();
+    closeModal();
+    render();
+    toast(isEdit ? 'Game updated' : 'Game added', 'success');
+  });
+}
+
+/* ============================================================
+   MODALS: IP ADD/EDIT
+============================================================ */
+function openIpModal(ip = null) {
+  const isEdit = !!ip;
+  const obj = ip || { name: '', cover: '', background: '', description: '' };
+  const html = `
+    <div class="modal-header">
+      <h2>${isEdit ? 'Edit IP' : 'Add IP'}</h2>
+      <button class="modal-close" data-close>${ICONS.x}</button>
+    </div>
+    <form id="ipForm">
+      <div class="modal-body">
+        <div class="form-group">
+          <label>Name *</label>
+          <input class="input" name="name" required value="${esc(obj.name)}" placeholder="e.g. Call of Duty" autofocus>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label>Cover Image</label>
+            <div class="image-input">
+              <div class="image-preview" id="ipCoverPreview" style="${obj.cover ? `background-image:url('${obj.cover}');border-style:solid` : ''}">${obj.cover ? '' : '2:3'}</div>
+              <label class="file-btn">Upload<input type="file" id="ipCoverFile" accept="image/*"></label>
+            </div>
+          </div>
+          <div class="form-group">
+            <label>Background Image</label>
+            <div class="image-input">
+              <div class="image-preview wide" id="ipBgPreview" style="${obj.background ? `background-image:url('${obj.background}');border-style:solid` : ''}">${obj.background ? '' : '16:9'}</div>
+              <label class="file-btn">Upload<input type="file" id="ipBgFile" accept="image/*"></label>
+            </div>
+          </div>
+        </div>
+        <div class="form-group">
+          <label>Description</label>
+          <textarea name="description" placeholder="Short description of this franchise...">${esc(obj.description)}</textarea>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-ghost" data-close>Cancel</button>
+        <button type="submit" class="btn btn-primary">${isEdit ? 'Save Changes' : 'Create IP'}</button>
+      </div>
+    </form>
+  `;
+  showModal(html);
+
+  let coverData = obj.cover || '';
+  let bgData = obj.background || '';
+  const coverPreview = document.getElementById('ipCoverPreview');
+  const bgPreview = document.getElementById('ipBgPreview');
+
+  document.getElementById('ipCoverFile').addEventListener('change', async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    coverData = await readFileAsDataURL(f);
+    coverPreview.style.backgroundImage = `url('${coverData}')`;
+    coverPreview.style.borderStyle = 'solid';
+    coverPreview.textContent = '';
+  });
+  document.getElementById('ipBgFile').addEventListener('change', async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    bgData = await readFileAsDataURL(f);
+    bgPreview.style.backgroundImage = `url('${bgData}')`;
+    bgPreview.style.borderStyle = 'solid';
+    bgPreview.textContent = '';
+  });
+
+  document.getElementById('ipForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const name = (fd.get('name') || '').trim();
+    if (!name) { toast('Name is required', 'error'); e.target.querySelector('[name=name]').classList.add('error'); return; }
+    const now = new Date().toISOString();
+    const record = {
+      id: isEdit ? obj.id : uid(),
+      name, cover: coverData, background: bgData,
+      description: (fd.get('description') || '').trim(),
+      createdAt: isEdit ? obj.createdAt : now, updatedAt: now,
+    };
+    await dbPut('ips', record);
+    await reloadData();
+    closeModal();
+    render();
+    toast(isEdit ? 'IP updated' : 'IP created', 'success');
+  });
+}
+
+/* ============================================================
+   MODALS: EXPERIENCE
+============================================================ */
+function openExperienceModal(gameId) {
+  const g = state.games.find(x => x.id === gameId);
+  if (!g) return;
+  const today = new Date().toISOString().slice(0, 10);
+  const html = `
+    <div class="modal-header">
+      <h2>Log Session — ${esc(g.title)}</h2>
+      <button class="modal-close" data-close>${ICONS.x}</button>
+    </div>
+    <form id="expForm">
+      <div class="modal-body">
+        <div class="form-row">
+          <div class="form-group"><label>Started</label><input class="input" type="date" name="startedAt" value="${today}"></div>
+          <div class="form-group"><label>Finished (optional)</label><input class="input" type="date" name="finishedAt"></div>
+        </div>
+        <div class="form-row">
+          <div class="form-group"><label>Hours</label><input class="input" type="number" name="hours" min="0" step="0.5" placeholder="0"></div>
+          <div class="form-group"><label>Replay?</label><div class="chips"><span class="chip" id="replayChip">This is a replay</span></div></div>
+        </div>
+        <div class="form-group"><label>Notes</label><textarea name="notes" placeholder="What happened in this session?"></textarea></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-ghost" data-close>Cancel</button>
+        <button type="submit" class="btn btn-primary">Log Session</button>
+      </div>
+    </form>
+  `;
+  showModal(html);
+
+  let isReplay = false;
+  const chip = document.getElementById('replayChip');
+  chip.addEventListener('click', () => { isReplay = !isReplay; chip.classList.toggle('selected', isReplay); });
+
+  document.getElementById('expForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const exp = {
+      id: uid(), gameId,
+      startedAt: fd.get('startedAt') || null,
+      finishedAt: fd.get('finishedAt') || null,
+      hours: fd.get('hours') ? Number(fd.get('hours')) : null,
+      isReplay, notes: (fd.get('notes') || '').trim(),
+      createdAt: new Date().toISOString(),
+    };
+    await dbPut('experiences', exp);
+    await dbPut('games', { ...g, updatedAt: new Date().toISOString() });
+    await reloadData();
+    closeModal();
+    render();
+    toast('Session logged', 'success');
+  });
+}
+
+/* ============================================================
+   CONFIRM DIALOGS
+============================================================ */
+function confirmDeleteGame(id) {
+  const g = state.games.find(x => x.id === id);
+  if (!g) return;
+  const html = `
+    <div class="modal-header"><h2>Delete Game</h2><button class="modal-close" data-close>${ICONS.x}</button></div>
+    <div class="modal-body"><p style="color:var(--text-secondary);line-height:1.7">Delete <strong style="color:var(--text-primary)">${esc(g.title)}</strong> and all its logged sessions? This cannot be undone.</p></div>
+    <div class="modal-footer"><button class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-danger" id="confirmDeleteBtn">Delete</button></div>
+  `;
+  showModal(html);
+  document.getElementById('confirmDeleteBtn').addEventListener('click', async () => {
+    await dbDelete('games', id);
+    const exps = state.experiences.filter(e => e.gameId === id);
+    for (const e of exps) await dbDelete('experiences', e.id);
+    await reloadData();
+    closeModal();
+    navigate('library');
+    toast('Game deleted', 'success');
+  });
+}
+function confirmDeleteIp(id) {
+  const ip = state.ips.find(x => x.id === id);
+  if (!ip) return;
+  const count = ipGames(id).length;
+  const html = `
+    <div class="modal-header"><h2>Delete IP</h2><button class="modal-close" data-close>${ICONS.x}</button></div>
+    <div class="modal-body"><p style="color:var(--text-secondary);line-height:1.7">Delete IP <strong style="color:var(--text-primary)">${esc(ip.name)}</strong>?${count > 0 ? `<br><br>${count} game${count === 1 ? '' : 's'} will remain in your library but will no longer be linked to this IP.` : ''}</p></div>
+    <div class="modal-footer"><button class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-danger" id="confirmDeleteIpBtn">Delete IP</button></div>
+  `;
+  showModal(html);
+  document.getElementById('confirmDeleteIpBtn').addEventListener('click', async () => {
+    const games = ipGames(id);
+    for (const g of games) await dbPut('games', { ...g, ipId: null });
+    await dbDelete('ips', id);
+    await reloadData();
+    closeModal();
+    navigate('ips');
+    toast('IP deleted', 'success');
+  });
+}
+function confirmDeleteExperience(id) {
+  const html = `
+    <div class="modal-header"><h2>Delete Session</h2><button class="modal-close" data-close>${ICONS.x}</button></div>
+    <div class="modal-body"><p style="color:var(--text-secondary)">Remove this logged session from the game's history?</p></div>
+    <div class="modal-footer"><button class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-danger" id="confirmDeleteExpBtn">Delete</button></div>
+  `;
+  showModal(html);
+  document.getElementById('confirmDeleteExpBtn').addEventListener('click', async () => {
+    await dbDelete('experiences', id);
+    await reloadData();
+    closeModal();
+    render();
+    toast('Session deleted', 'success');
+  });
+}
+function confirmClearAll() {
+  const html = `
+    <div class="modal-header"><h2>Clear All Data</h2><button class="modal-close" data-close>${ICONS.x}</button></div>
+    <div class="modal-body"><p style="color:var(--text-secondary);line-height:1.7">This will permanently delete <strong style="color:var(--text-primary)">all games, experiences, and IPs</strong>. This cannot be undone.</p></div>
+    <div class="modal-footer"><button class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-danger" id="confirmClearBtn">Clear Everything</button></div>
+  `;
+  showModal(html);
+  document.getElementById('confirmClearBtn').addEventListener('click', async () => {
+    await dbClear('games'); await dbClear('experiences'); await dbClear('ips');
+    await reloadData();
+    closeModal();
+    navigate('dashboard');
+    toast('All data cleared', 'success');
+  });
+}
+
+/* ============================================================
+   MODAL SYSTEM
+============================================================ */
+function showModal(html) {
+  const root = document.getElementById('modalRoot');
+  root.innerHTML = `<div class="modal-backdrop"><div class="modal">${html}</div></div>`;
+  const backdrop = root.querySelector('.modal-backdrop');
+  backdrop.addEventListener('click', (e) => { if (e.target === backdrop) closeModal(); });
+  root.querySelectorAll('[data-close]').forEach(el => el.addEventListener('click', closeModal));
+}
+function closeModal() {
+  const root = document.getElementById('modalRoot');
+  const backdrop = root.querySelector('.modal-backdrop');
+  if (backdrop) { backdrop.classList.add('closing'); setTimeout(() => { root.innerHTML = ''; }, 160); }
+  else root.innerHTML = '';
+}
+
+/* ============================================================
+   TOAST
+============================================================ */
+function toast(msg, type = '') {
+  const root = document.getElementById('toastRoot');
+  const el = document.createElement('div');
+  el.className = 'toast ' + type;
+  el.textContent = msg;
+  root.appendChild(el);
+  setTimeout(() => { el.classList.add('leaving'); setTimeout(() => el.remove(), 220); }, 2400);
+}
+
+/* ============================================================
+   EXPORT / IMPORT
+============================================================ */
+async function exportData() {
+  const data = { version: 2, exportedAt: new Date().toISOString(), games: state.games, experiences: state.experiences, ips: state.ips };
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = `game-archive-${new Date().toISOString().slice(0,10)}.json`; a.click();
+  URL.revokeObjectURL(url);
+  toast('Archive exported', 'success');
+}
+async function importData(file) {
+  try {
+    const text = await file.text();
+    const data = JSON.parse(text);
+    if (!data.games || !Array.isArray(data.games)) { toast('Invalid archive file', 'error'); return; }
+    await dbClear('games'); await dbClear('experiences'); await dbClear('ips');
+    for (const g of data.games) await dbPut('games', g);
+    for (const e of (data.experiences || [])) await dbPut('experiences', e);
+    for (const ip of (data.ips || [])) await dbPut('ips', ip);
+    await reloadData();
+    render();
+    toast(`Imported ${data.games.length} games`, 'success');
+  } catch (err) { console.error(err); toast('Failed to import: ' + err.message, 'error'); }
+}
+
+/* ============================================================
+   DATA LOADING
+============================================================ */
+async function reloadData() {
+  state.games = await dbGetAll('games');
+  state.experiences = await dbGetAll('experiences');
+  state.ips = await dbGetAll('ips');
+}
+
+/* ============================================================
+   RENDER (master)
+============================================================ */
+function render() {
+  renderSidebar();
+  renderContent();
+  document.getElementById('globalSearch').value = state.search;
+}
+
+/* ============================================================
+   INIT
+============================================================ */
+async function init() {
+  state.loading = true;
+  render();
+  await openDB();
+  await reloadData();
+  state.loading = false;
+
+  const saved = localStorage.getItem('ga-sidebar-collapsed');
+  if (saved === '1') state.sidebarCollapsed = true;
+  const savedSize = localStorage.getItem('ga-library-size');
+  if (savedSize) state.librarySize = savedSize;
+
+  document.getElementById('sidebarToggle').addEventListener('click', () => {
+    state.sidebarCollapsed = !state.sidebarCollapsed;
+    localStorage.setItem('ga-sidebar-collapsed', state.sidebarCollapsed ? '1' : '0');
+    renderSidebar();
+  });
+  document.getElementById('addGameBtn').addEventListener('click', () => openGameModal());
+  document.getElementById('cmdBtn').addEventListener('click', openCommandPalette);
+
+  const searchInput = document.getElementById('globalSearch');
+  searchInput.addEventListener('input', () => {
+    state.search = searchInput.value;
+    if (state.route !== 'library') { state.route = 'library'; location.hash = '#/library'; }
+    renderContent();
+    renderSidebar();
+  });
+  searchInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { searchInput.value = ''; state.search = ''; renderContent(); }
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'k') { e.preventDefault(); searchInput.focus(); }
+    if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'p') { e.preventDefault(); openCommandPalette(); }
+    if (e.key === 'Escape') { closeModal(); closeCommandPalette(); closeContextMenu(); }
+  });
+
+  window.addEventListener('hashchange', () => { parseHash(); render(); });
+
+  // ذخیره اندازه گرید در localStorage هنگام تغییر
+  const origSetSize = state.librarySize;
+  Object.defineProperty(state, 'librarySize', {
+    get() { return origSetSize; },
+    set(v) { localStorage.setItem('ga-library-size', v); },
+  });
+
+  parseHash();
+  render();
+}
+
+init().catch(err => {
+  console.error(err);
+  document.body.innerHTML = `<div style="padding:40px;color:#e05a4f;font-family:sans-serif">Failed to initialize: ${err.message}</div>`;
+});
+</script>
+</body>
+</html>

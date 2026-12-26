@@ -1,0 +1,271 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private archival profile metadata for a signed-in user (no PII such as email or phone).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the profile owner."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Display name shown inside the user's archive header."
+        },
+        "photoUrl": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^$|^https://.+",
+          "description": "Optional HTTPS avatar URL."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was last updated."
+        }
+      },
+      "required": ["ownerId", "displayName", "photoUrl", "createdAt", "updatedAt"]
+    },
+    "ArchivedGame": {
+      "title": "ArchivedGame",
+      "description": "A single game entry inside the user's personal Steam-themed archive (non-launcher record).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Primary title of the archived game."
+        },
+        "originalTitle": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Optional English or original title."
+        },
+        "platform": {
+          "type": "string",
+          "enum": ["PC / Steam", "PlayStation", "Xbox", "Nintendo", "Mobile", "Retro / Classic", "Multiplatform"],
+          "description": "Primary platform for this archived edition."
+        },
+        "storefront": {
+          "type": "string",
+          "maxLength": 60,
+          "description": "Format or storefront (e.g., Steam, GOG, Physical Disc, Cartridge)."
+        },
+        "genre": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Primary genre."
+        },
+        "developer": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Game developer studio."
+        },
+        "publisher": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Game publisher."
+        },
+        "releaseYear": {
+          "type": "number",
+          "description": "Release year between 1970 and 2035."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["backlog", "playing", "completed", "paused", "dropped", "wishlist"],
+          "description": "Archival status."
+        },
+        "rating": {
+          "type": "number",
+          "description": "Personal rating from 0 (unrated) to 10."
+        },
+        "hoursLogged": {
+          "type": "number",
+          "description": "Manually recorded hours (0 to 20000)."
+        },
+        "edition": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Edition name (Standard, GOTY, Collector's, Director's Cut)."
+        },
+        "region": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Region or release code (e.g., Global, NTSC, PAL, Region 2)."
+        },
+        "coverUrl": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^$|^/src/assets/images/[a-zA-Z0-9_\\-]+\\.(jpg|jpeg|png|webp)$|^https://.+",
+          "description": "Optional HTTPS image URL or bundled local generated asset path."
+        },
+        "coverPalette": {
+          "type": "string",
+          "enum": ["steel", "slate", "crimson", "emerald", "amber", "violet"],
+          "description": "Fallback jacket palette used when no cover image is supplied."
+        },
+        "tags": {
+          "type": "array",
+          "description": "Up to 8 short archival tags."
+        },
+        "collectionIds": {
+          "type": "array",
+          "description": "Up to 10 custom collection IDs this game belongs to."
+        },
+        "isFavorite": {
+          "type": "boolean",
+          "description": "Whether the game is pinned as a favorite."
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 4000,
+          "description": "Personal review, memory, or archival notes."
+        },
+        "completedDate": {
+          "type": "string",
+          "maxLength": 20,
+          "pattern": "^$|^\\d{4}-\\d{2}-\\d{2}$",
+          "description": "Optional completion date in YYYY-MM-DD format."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of record creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest update."
+        }
+      },
+      "required": [
+        "ownerId",
+        "title",
+        "originalTitle",
+        "platform",
+        "storefront",
+        "genre",
+        "developer",
+        "publisher",
+        "releaseYear",
+        "status",
+        "rating",
+        "hoursLogged",
+        "edition",
+        "region",
+        "coverUrl",
+        "coverPalette",
+        "tags",
+        "collectionIds",
+        "isFavorite",
+        "notes",
+        "completedDate",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "GameCollection": {
+      "title": "GameCollection",
+      "description": "A user-defined archival shelf / collection grouping games.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Collection shelf name."
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Short archival description of the shelf."
+        },
+        "colorKey": {
+          "type": "string",
+          "enum": ["steel", "emerald", "amber", "crimson", "violet", "slate"],
+          "description": "Accent color key for the shelf."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest update."
+        }
+      },
+      "required": ["ownerId", "name", "description", "colorKey", "createdAt", "updatedAt"]
+    },
+    "ArchiveMeta": {
+      "title": "ArchiveMeta",
+      "description": "Single sentinel document storing archive preferences and seeding guard.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "starterSeeded": {
+          "type": "boolean",
+          "description": "Guards against duplicate starter-pack seeding."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest update."
+        }
+      },
+      "required": ["ownerId", "starterSeeded", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-only profile metadata (no email/phone PII)."
+    },
+    "/users/{userId}/games/{gameId}": {
+      "schema": { "$ref": "#/entities/ArchivedGame" },
+      "description": "Private collection of archived games owned by the user."
+    },
+    "/users/{userId}/collections/{collectionId}": {
+      "schema": { "$ref": "#/entities/GameCollection" },
+      "description": "Private custom shelves/collections owned by the user."
+    },
+    "/users/{userId}/meta/{metaId}": {
+      "schema": { "$ref": "#/entities/ArchiveMeta" },
+      "description": "Owner-only archive sentinel metadata."
+    }
+  }
+}

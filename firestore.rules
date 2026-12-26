@@ -1,0 +1,263 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Default-deny global safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Hardened Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidHttpsOrEmpty(val, maxLen) {
+      return val is string && val.size() <= maxLen && (val == '' || val.matches('^https://.+'));
+    }
+
+    function isValidCoverUrl(val) {
+      return val is string &&
+        val.size() <= 500 &&
+        (
+          val == '' ||
+          val.matches('^https://.+') ||
+          val.matches('^/src/assets/images/[a-zA-Z0-9_\\-]+\\.(jpg|jpeg|png|webp)$')
+        );
+    }
+
+    function isValidStringArray(arr, maxItems) {
+      return arr is list &&
+        arr.size() <= maxItems &&
+        (arr.size() == 0 || (arr[0] is string && arr[0].size() >= 1 && arr[0].size() <= 128));
+    }
+
+    // --- Validation Blueprints (mirroring firebase-blueprint.json) ---
+    function isValidUserProfile(data, expectedOwnerId) {
+      return data.keys().hasAll(['ownerId', 'displayName', 'photoUrl', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'displayName', 'photoUrl', 'createdAt', 'updatedAt']) &&
+        data.ownerId is string &&
+        isValidId(data.ownerId) &&
+        data.ownerId == expectedOwnerId &&
+        data.ownerId == request.auth.uid &&
+        data.displayName is string &&
+        data.displayName.size() >= 1 &&
+        data.displayName.size() <= 80 &&
+        isValidHttpsOrEmpty(data.photoUrl, 500) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidGame(data, expectedOwnerId) {
+      return data.keys().hasAll([
+          'ownerId', 'title', 'originalTitle', 'platform', 'storefront', 'genre',
+          'developer', 'publisher', 'releaseYear', 'status', 'rating', 'hoursLogged',
+          'edition', 'region', 'coverUrl', 'coverPalette', 'tags', 'collectionIds',
+          'isFavorite', 'notes', 'completedDate', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'title', 'originalTitle', 'platform', 'storefront', 'genre',
+          'developer', 'publisher', 'releaseYear', 'status', 'rating', 'hoursLogged',
+          'edition', 'region', 'coverUrl', 'coverPalette', 'tags', 'collectionIds',
+          'isFavorite', 'notes', 'completedDate', 'createdAt', 'updatedAt'
+        ]) &&
+        data.ownerId is string &&
+        isValidId(data.ownerId) &&
+        data.ownerId == expectedOwnerId &&
+        data.ownerId == request.auth.uid &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        data.originalTitle is string && data.originalTitle.size() <= 120 &&
+        data.platform in ['PC / Steam', 'PlayStation', 'Xbox', 'Nintendo', 'Mobile', 'Retro / Classic', 'Multiplatform'] &&
+        data.storefront is string && data.storefront.size() <= 60 &&
+        data.genre is string && data.genre.size() >= 1 && data.genre.size() <= 60 &&
+        data.developer is string && data.developer.size() <= 80 &&
+        data.publisher is string && data.publisher.size() <= 80 &&
+        data.releaseYear is number && data.releaseYear >= 1970 && data.releaseYear <= 2035 &&
+        data.status in ['backlog', 'playing', 'completed', 'paused', 'dropped', 'wishlist'] &&
+        data.rating is number && data.rating >= 0 && data.rating <= 10 &&
+        data.hoursLogged is number && data.hoursLogged >= 0 && data.hoursLogged <= 20000 &&
+        data.edition is string && data.edition.size() <= 80 &&
+        data.region is string && data.region.size() <= 40 &&
+        isValidCoverUrl(data.coverUrl) &&
+        data.coverPalette in ['steel', 'slate', 'crimson', 'emerald', 'amber', 'violet'] &&
+        isValidStringArray(data.tags, 8) &&
+        isValidStringArray(data.collectionIds, 10) &&
+        data.isFavorite is bool &&
+        data.notes is string && data.notes.size() <= 4000 &&
+        data.completedDate is string && data.completedDate.size() <= 20 &&
+        (data.completedDate == '' || data.completedDate.matches('^\\d{4}-\\d{2}-\\d{2}$')) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCollection(data, expectedOwnerId) {
+      return data.keys().hasAll(['ownerId', 'name', 'description', 'colorKey', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'name', 'description', 'colorKey', 'createdAt', 'updatedAt']) &&
+        data.ownerId is string &&
+        isValidId(data.ownerId) &&
+        data.ownerId == expectedOwnerId &&
+        data.ownerId == request.auth.uid &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
+        data.description is string && data.description.size() <= 300 &&
+        data.colorKey in ['steel', 'emerald', 'amber', 'crimson', 'violet', 'slate'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMeta(data, expectedOwnerId) {
+      return data.keys().hasAll(['ownerId', 'starterSeeded', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'starterSeeded', 'updatedAt']) &&
+        data.ownerId is string &&
+        isValidId(data.ownerId) &&
+        data.ownerId == expectedOwnerId &&
+        data.ownerId == request.auth.uid &&
+        data.starterSeeded is bool &&
+        data.updatedAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'updatedAt']);
+      allow delete: if false;
+
+      match /games/{gameId} {
+        allow get: if isValidId(userId) &&
+          isValidId(gameId) &&
+          isOwner(userId) &&
+          (resource == null || existing().ownerId == request.auth.uid);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedUser() &&
+          isValidId(userId) &&
+          isValidId(gameId) &&
+          isOwner(userId) &&
+          isValidGame(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isVerifiedUser() &&
+          isValidId(userId) &&
+          isValidId(gameId) &&
+          isOwner(userId) &&
+          isValidGame(incoming(), userId) &&
+          existing().ownerId == request.auth.uid &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            // Action: Full archival record edit
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'originalTitle', 'platform', 'storefront', 'genre',
+              'developer', 'publisher', 'releaseYear', 'status', 'rating',
+              'hoursLogged', 'edition', 'region', 'coverUrl', 'coverPalette',
+              'tags', 'collectionIds', 'isFavorite', 'notes', 'completedDate', 'updatedAt'
+            ]) ||
+            // Action: Quick status / completion update
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'completedDate', 'updatedAt']) ||
+            // Action: Quick favorite toggle
+            incoming().diff(existing()).affectedKeys().hasOnly(['isFavorite', 'updatedAt']) ||
+            // Action: Quick personal rating update
+            incoming().diff(existing()).affectedKeys().hasOnly(['rating', 'updatedAt']) ||
+            // Action: Quick notes update
+            incoming().diff(existing()).affectedKeys().hasOnly(['notes', 'updatedAt']) ||
+            // Action: Quick shelf membership update
+            incoming().diff(existing()).affectedKeys().hasOnly(['collectionIds', 'updatedAt'])
+          );
+        allow delete: if isVerifiedUser() &&
+          isValidId(userId) &&
+          isValidId(gameId) &&
+          isOwner(userId) &&
+          existing().ownerId == request.auth.uid;
+      }
+
+      match /collections/{collectionId} {
+        allow get: if isValidId(userId) &&
+          isValidId(collectionId) &&
+          isOwner(userId) &&
+          (resource == null || existing().ownerId == request.auth.uid);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedUser() &&
+          isValidId(userId) &&
+          isValidId(collectionId) &&
+          isOwner(userId) &&
+          isValidCollection(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isVerifiedUser() &&
+          isValidId(userId) &&
+          isValidId(collectionId) &&
+          isOwner(userId) &&
+          isValidCollection(incoming(), userId) &&
+          existing().ownerId == request.auth.uid &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'colorKey', 'updatedAt']);
+        allow delete: if isVerifiedUser() &&
+          isValidId(userId) &&
+          isValidId(collectionId) &&
+          isOwner(userId) &&
+          existing().ownerId == request.auth.uid;
+      }
+
+      match /meta/{metaId} {
+        allow get: if isValidId(userId) &&
+          isValidId(metaId) &&
+          isOwner(userId) &&
+          (resource == null || existing().ownerId == request.auth.uid);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedUser() &&
+          isValidId(userId) &&
+          isValidId(metaId) &&
+          metaId == 'archive' &&
+          isOwner(userId) &&
+          isValidMeta(incoming(), userId) &&
+          incoming().updatedAt == request.time;
+        allow update: if isVerifiedUser() &&
+          isValidId(userId) &&
+          isValidId(metaId) &&
+          metaId == 'archive' &&
+          isOwner(userId) &&
+          isValidMeta(incoming(), userId) &&
+          existing().ownerId == request.auth.uid &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['starterSeeded', 'updatedAt']);
+        allow delete: if false;
+      }
+    }
+  }
+}
