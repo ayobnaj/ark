@@ -62,6 +62,7 @@ export function CommandPalette({
       { label: 'Backlog', route: 'backlog' },
       { label: 'Compare', route: 'compare' },
       { label: 'Statistics', route: 'statistics' },
+      { label: 'Suggested Games', route: 'suggestions' },
       { label: 'Settings', route: 'settings' },
     ];
     for (const p of pages) {

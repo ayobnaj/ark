@@ -175,6 +175,14 @@ export function timeAgo(iso: string | null | undefined): string {
   return `${Math.floor(diff / (365 * day))}y ago`;
 }
 
+export function localTodayIso(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
 export function getAlphaBucket(title: string): string {
   const first = (title || '').trim().charAt(0).toUpperCase();
   if (/^[A-Z]$/.test(first)) return first;
@@ -224,6 +232,23 @@ export function normalizeGame(raw: GameRecord): GameRecord {
     isFavorite: Boolean(raw.isFavorite),
     region: raw.region || '',
     language: raw.language || '',
+    timeEstimate: raw.timeEstimate
+      ? {
+          mainHours:
+            typeof raw.timeEstimate.mainHours === 'number' && Number.isFinite(raw.timeEstimate.mainHours)
+              ? raw.timeEstimate.mainHours
+              : null,
+          extrasHours:
+            typeof raw.timeEstimate.extrasHours === 'number' && Number.isFinite(raw.timeEstimate.extrasHours)
+              ? raw.timeEstimate.extrasHours
+              : null,
+          completionistHours:
+            typeof raw.timeEstimate.completionistHours === 'number' &&
+            Number.isFinite(raw.timeEstimate.completionistHours)
+              ? raw.timeEstimate.completionistHours
+              : null,
+        }
+      : undefined,
   };
 }
 
@@ -496,6 +521,7 @@ export function createSampleArchive(): {
         serialCode: '',
         verifiedBackup: true,
       },
+      timeEstimate: { mainHours: 27, extrasHours: 41, completionistHours: 64 },
     },
     {
       id: 'sample-outer-wilds',
@@ -543,6 +569,7 @@ export function createSampleArchive(): {
         serialCode: '',
         verifiedBackup: true,
       },
+      timeEstimate: { mainHours: 17, extrasHours: 22, completionistHours: 27 },
     },
     {
       id: 'sample-disco-elysium',
@@ -571,6 +598,7 @@ export function createSampleArchive(): {
       region: 'Worldwide',
       language: 'English',
       links: [],
+      timeEstimate: { mainHours: 23, extrasHours: 32, completionistHours: 46 },
     },
     {
       id: 'sample-chrono-trigger',
@@ -606,6 +634,7 @@ export function createSampleArchive(): {
         serialCode: 'SNS-ACT-USA',
         verifiedBackup: true,
       },
+      timeEstimate: { mainHours: 23, extrasHours: 30, completionistHours: 42 },
     },
   ];
 

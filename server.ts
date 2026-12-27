@@ -1,3 +1,4 @@
+import 'dotenv/config';
 import express, { type Request, type Response } from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -57,6 +58,18 @@ function cleanText(input: unknown): string {
     .replace(/<[^>]+>/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+function safeHttpsUrl(input: unknown): string {
+  if (typeof input !== 'string') return '';
+  const trimmed = input.trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' ? parsed.toString() : '';
+  } catch {
+    return '';
+  }
 }
 
 async function fetchJson(url: string): Promise<unknown> {
@@ -321,6 +334,39 @@ async function searchWikidata(query: string): Promise<LookupResult[]> {
       : undefined;
 
   const results: LookupResult[] = [];
+  const labelIds = new Set<string>();
+  const rawRecords: Array<{
+    id: string;
+    title: string;
+    desc: string;
+    releaseYear: number | null;
+    steamAppId: string;
+    enWikiTitle?: string;
+    devIds: string[];
+    pubIds: string[];
+    platIds: string[];
+    genreIds: string[];
+  }> = [];
+
+  const extractEntityIds = (
+    claims: Record<string, Array<{ mainsnak?: { datavalue?: { value?: unknown } } }>>,
+    prop: string,
+    max = 3
+  ): string[] => {
+    const list = claims[prop];
+    if (!Array.isArray(list)) return [];
+    const out: string[] = [];
+    for (const c of list) {
+      const val = c?.mainsnak?.datavalue?.value as { id?: string } | undefined;
+      if (val?.id && /^Q\d+$/.test(val.id)) {
+        out.push(val.id);
+        labelIds.add(val.id);
+        if (out.length >= max) break;
+      }
+    }
+    return out;
+  };
+
   for (const id of ids) {
     const entity = entities?.[id] as Record<string, unknown> | undefined;
     if (!entity) continue;
@@ -331,37 +377,83 @@ async function searchWikidata(query: string): Promise<LookupResult[]> {
     const desc = cleanText(descs?.en?.value);
     if (desc && !desc.toLowerCase().includes('game')) continue;
 
-    const claims = (entity.claims || {}) as Record<string, Array<{ mainsnak?: { datavalue?: { value?: unknown } } }>>;
+    const claims = (entity.claims || {}) as Record<
+      string,
+      Array<{ mainsnak?: { datavalue?: { value?: unknown } } }>
+    >;
     const pubClaim = claims.P577?.[0]?.mainsnak?.datavalue?.value as { time?: string } | undefined;
     const steamClaim = claims.P1733?.[0]?.mainsnak?.datavalue?.value;
     const steamAppId = typeof steamClaim === 'string' && /^\d+$/.test(steamClaim) ? steamClaim : '';
     const sitelinks = entity.sitelinks as Record<string, { title?: string }> | undefined;
-    const enWikiTitle = sitelinks?.enwiki?.title;
 
-    results.push({
-      id: `wd-${id}`,
-      source: 'Wikidata',
+    rawRecords.push({
+      id,
       title,
+      desc,
       releaseYear: parseYear(pubClaim?.time),
-      developer: '',
-      publisher: '',
-      platforms: [],
-      genres: [],
+      steamAppId,
+      enWikiTitle: sitelinks?.enwiki?.title,
+      devIds: extractEntityIds(claims, 'P178', 2),
+      pubIds: extractEntityIds(claims, 'P123', 2),
+      platIds: extractEntityIds(claims, 'P400', 4),
+      genreIds: extractEntityIds(claims, 'P136', 3),
+    });
+  }
+
+  // Batch-resolve developer, publisher, platform, and genre labels in one request
+  const labelMap = new Map<string, string>();
+  if (labelIds.size > 0) {
+    try {
+      const refParams = new URLSearchParams({
+        action: 'wbgetentities',
+        ids: [...labelIds].slice(0, 50).join('|'),
+        props: 'labels',
+        languages: 'en',
+        format: 'json',
+      });
+      const refData = await fetchJson(`https://www.wikidata.org/w/api.php?${refParams.toString()}`);
+      const refEntities =
+        refData && typeof refData === 'object'
+          ? ((refData as Record<string, unknown>).entities as Record<string, unknown> | undefined)
+          : undefined;
+      if (refEntities) {
+        for (const [qid, ent] of Object.entries(refEntities)) {
+          const lbl = (ent as { labels?: { en?: { value?: string } } })?.labels?.en?.value;
+          const cleaned = cleanText(lbl);
+          if (cleaned) labelMap.set(qid, cleaned);
+        }
+      }
+    } catch {
+      // Gracefully keep base Wikidata result if label enrichment fails
+    }
+  }
+
+  for (const r of rawRecords) {
+    const mapNames = (list: string[]) => list.map((q) => labelMap.get(q) || '').filter(Boolean);
+    results.push({
+      id: `wd-${r.id}`,
+      source: 'Wikidata',
+      title: r.title,
+      releaseYear: r.releaseYear,
+      developer: mapNames(r.devIds).join(', '),
+      publisher: mapNames(r.pubIds).join(', '),
+      platforms: mapNames(r.platIds),
+      genres: mapNames(r.genreIds),
       language: '',
-      storefront: steamAppId ? 'Steam' : '',
-      cover: steamAppId
-        ? `https://cdn.cloudflare.steamstatic.com/steam/apps/${steamAppId}/library_600x900.jpg`
+      storefront: r.steamAppId ? 'Steam' : '',
+      cover: r.steamAppId
+        ? `https://cdn.cloudflare.steamstatic.com/steam/apps/${r.steamAppId}/library_600x900.jpg`
         : '',
-      background: steamAppId
-        ? `https://cdn.cloudflare.steamstatic.com/steam/apps/${steamAppId}/header.jpg`
+      background: r.steamAppId
+        ? `https://cdn.cloudflare.steamstatic.com/steam/apps/${r.steamAppId}/header.jpg`
         : '',
-      summary: desc,
-      linkLabel: enWikiTitle ? 'Wikipedia' : 'Wikidata',
-      linkUrl: enWikiTitle
-        ? `https://en.wikipedia.org/wiki/${encodeURIComponent(enWikiTitle.replace(/ /g, '_'))}`
-        : `https://www.wikidata.org/wiki/${id}`,
-      steamAppId: steamAppId || undefined,
-      needsSteamEnrich: Boolean(steamAppId),
+      summary: r.desc,
+      linkLabel: r.enWikiTitle ? 'Wikipedia' : 'Wikidata',
+      linkUrl: r.enWikiTitle
+        ? `https://en.wikipedia.org/wiki/${encodeURIComponent(r.enWikiTitle.replace(/ /g, '_'))}`
+        : `https://www.wikidata.org/wiki/${r.id}`,
+      steamAppId: r.steamAppId || undefined,
+      needsSteamEnrich: Boolean(r.steamAppId),
     });
   }
   return results.slice(0, 4);
@@ -401,7 +493,7 @@ async function searchRawg(query: string): Promise<LookupResult[]> {
         language: '',
         storefront: '',
         cover: '',
-        background: typeof g.background_image === 'string' ? g.background_image : '',
+        background: safeHttpsUrl(g.background_image),
         summary: '',
         linkLabel: slug ? 'RAWG' : '',
         linkUrl: slug ? `https://rawg.io/games/${encodeURIComponent(slug)}` : '',
@@ -436,7 +528,7 @@ async function searchIgdb(query: string): Promise<LookupResult[]> {
   if (!clientId) return [];
   const token = await getIgdbToken();
   if (!token) return [];
-  const safeQ = query.replace(/"/g, '').trim();
+  const safeQ = query.replace(/[\\"]/g, '').trim();
   const body = `search "${safeQ}"; fields name,first_release_date,summary,slug,genres.name,platforms.name,cover.image_id,involved_companies.developer,involved_companies.publisher,involved_companies.company.name; limit 5;`;
   const res = await fetch('https://api.igdb.com/v4/games', {
     method: 'POST',
@@ -552,11 +644,11 @@ async function searchMobyGames(query: string): Promise<LookupResult[]> {
       genres,
       language: '',
       storefront: '',
-      cover: sampleCover?.thumbnail_image || sampleCover?.image || '',
+      cover: safeHttpsUrl(sampleCover?.thumbnail_image) || safeHttpsUrl(sampleCover?.image),
       background: '',
       summary: cleanText(g.description),
       linkLabel: 'MobyGames',
-      linkUrl: typeof g.moby_url === 'string' && g.moby_url.startsWith('https://') ? g.moby_url : '',
+      linkUrl: safeHttpsUrl(g.moby_url),
     };
   });
 }
@@ -588,7 +680,7 @@ async function searchSteamGridDb(query: string): Promise<LookupResult[]> {
       );
       if (gridRes.ok) {
         const gridData = (await gridRes.json()) as { data?: Array<{ url?: string }> };
-        cover = gridData.data?.[0]?.url || '';
+        cover = safeHttpsUrl(gridData.data?.[0]?.url);
       }
     } catch {
       // Ignore individual cover fetch error
@@ -832,8 +924,12 @@ async function createServer() {
     res.status(404).json({ error: 'API endpoint not found.' });
   });
 
-  if (isProduction) {
-    const distDir = path.resolve(__dirname, 'dist');
+  const distDir = path.resolve(__dirname, 'dist');
+  const rootTemplatePath = path.resolve(__dirname, 'index.html');
+  const serveStaticDist =
+    isProduction || (!fs.existsSync(rootTemplatePath) && fs.existsSync(path.join(distDir, 'index.html')));
+
+  if (serveStaticDist) {
     app.use(express.static(distDir));
     app.get('*', (_req: Request, res: Response) => {
       res.sendFile(path.join(distDir, 'index.html'));

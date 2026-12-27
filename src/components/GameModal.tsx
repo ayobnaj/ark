@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2, Plus, Search, Star, Trash2, X } from 'lucide-react';
 import {
   COMMON_PLATFORMS,
@@ -13,6 +13,7 @@ import {
   STATUS_ORDER,
   uid,
 } from '../constants';
+import { FAMOUS_GAMES, FamousGameEntry } from '../data/famousGames';
 import { compressImageFile } from '../lib/localDb';
 import {
   CompletionType,
@@ -29,6 +30,11 @@ interface GameModalProps {
   game: GameRecord | null;
   ips: IpRecord[];
   presetIpId?: string | null;
+  presetSuggestion?: FamousGameEntry | null;
+  suggestionsList?: FamousGameEntry[];
+  existingTitles?: Set<string>;
+  metadataApisEnabled?: boolean;
+  timeEstimatesEnabled?: boolean;
   onClose: () => void;
   onSave: (game: GameRecord, newIp?: IpRecord | null, keepOpen?: boolean) => Promise<void>;
 }
@@ -40,6 +46,11 @@ export function GameModal({
   game,
   ips,
   presetIpId = null,
+  presetSuggestion = null,
+  suggestionsList = FAMOUS_GAMES,
+  existingTitles,
+  metadataApisEnabled = false,
+  timeEstimatesEnabled = false,
   onClose,
   onSave,
 }: GameModalProps) {
@@ -83,8 +94,16 @@ export function GameModal({
   const [serialCode, setSerialCode] = useState('');
   const [verifiedBackup, setVerifiedBackup] = useState(false);
 
+  // Optional Time Estimates plugin state (manual local hours)
+  const [estMainHours, setEstMainHours] = useState('');
+  const [estExtrasHours, setEstExtrasHours] = useState('');
+  const [estCompHours, setEstCompHours] = useState('');
+
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+
+  // Offline suggestions from the bundled 100 famous games list
+  const [suggestionsOpen, setSuggestionsOpen] = useState(false);
 
   // Manual free-API metadata lookup (strictly user-initiated)
   const [lookupOpen, setLookupOpen] = useState(false);
@@ -119,6 +138,7 @@ export function GameModal({
   const titleRef = useRef<HTMLInputElement | null>(null);
   const coverFileRef = useRef<HTMLInputElement | null>(null);
   const bgFileRef = useRef<HTMLInputElement | null>(null);
+  const statusCheckedRef = useRef(false);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -129,10 +149,12 @@ export function GameModal({
     setNewLinkLabel('');
     setNewLinkUrl('');
     setLookupOpen(false);
+    setSuggestionsOpen(false);
     setLookupResults([]);
     setLookupError('');
     setLookupLoading(false);
     setApplyingId(null);
+    statusCheckedRef.current = false;
     if (game) {
       setTitle(game.title);
       setCover(game.cover);
@@ -163,8 +185,17 @@ export function GameModal({
       setArchiveVersion(game.preservation?.archiveVersion || '');
       setSerialCode(game.preservation?.serialCode || '');
       setVerifiedBackup(Boolean(game.preservation?.verifiedBackup));
+      setEstMainHours(game.timeEstimate?.mainHours != null ? String(game.timeEstimate.mainHours) : '');
+      setEstExtrasHours(
+        game.timeEstimate?.extrasHours != null ? String(game.timeEstimate.extrasHours) : ''
+      );
+      setEstCompHours(
+        game.timeEstimate?.completionistHours != null
+          ? String(game.timeEstimate.completionistHours)
+          : ''
+      );
     } else {
-      setTitle('');
+      setTitle(presetSuggestion?.title || '');
       setCover('');
       setCoverUrlInput('');
       setBackground('');
@@ -177,8 +208,8 @@ export function GameModal({
       setGenresText('');
       setTagsText('');
       setNotes('');
-      setReleaseYear('');
-      setDeveloper('');
+      setReleaseYear(presetSuggestion ? String(presetSuggestion.releaseYear) : '');
+      setDeveloper(presetSuggestion?.developer || '');
       setPublisher('');
       setFormat('');
       setStorefront('');
@@ -193,13 +224,49 @@ export function GameModal({
       setArchiveVersion('');
       setSerialCode('');
       setVerifiedBackup(false);
+      setEstMainHours('');
+      setEstExtrasHours('');
+      setEstCompHours('');
     }
     window.setTimeout(() => titleRef.current?.focus(), 60);
-  }, [isOpen, game, presetIpId]);
+  }, [isOpen, game, presetIpId, presetSuggestion]);
+
+  const titleSuggestions = useMemo(() => {
+    if (isEdit) return [];
+    const source = suggestionsList.length > 0 ? suggestionsList : FAMOUS_GAMES;
+    const q = title.trim().toLowerCase();
+    if (!q) {
+      const notAdded = source.filter(
+        (item) => !existingTitles?.has(item.title.trim().toLowerCase())
+      );
+      return (notAdded.length > 0 ? notAdded : source).slice(0, 8);
+    }
+    const prefix: FamousGameEntry[] = [];
+    const contains: FamousGameEntry[] = [];
+    for (const item of source) {
+      const t = item.title.toLowerCase();
+      const d = item.developer.toLowerCase();
+      const y = String(item.releaseYear);
+      if (t.startsWith(q)) {
+        prefix.push(item);
+      } else if (t.includes(q) || d.includes(q) || y.includes(q)) {
+        contains.push(item);
+      }
+    }
+    return [...prefix, ...contains].slice(0, 8);
+  }, [isEdit, title, existingTitles, suggestionsList]);
 
   if (!isOpen) return null;
 
   const sortedIps = [...ips].sort((a, b) => a.name.localeCompare(b.name, 'en'));
+
+  const handleApplySuggestion = (entry: FamousGameEntry) => {
+    setTitle(entry.title);
+    setDeveloper(entry.developer);
+    setReleaseYear(String(entry.releaseYear));
+    setSuggestionsOpen(false);
+    setError('');
+  };
 
   const togglePlatform = (p: string) => {
     setPlatforms((prev) =>
@@ -211,14 +278,17 @@ export function GameModal({
     const q = title.trim();
     if (q.length < 2) {
       setLookupOpen(true);
+      setSuggestionsOpen(false);
       setLookupError('Enter at least 2 characters in Title before looking up metadata.');
       return;
     }
     setLookupOpen(true);
+    setSuggestionsOpen(false);
     setLookupLoading(true);
     setLookupError('');
     setLookupResults([]);
-    if (configuredKeySources.length === 0) {
+    if (!statusCheckedRef.current) {
+      statusCheckedRef.current = true;
       fetch('/api/metadata/status')
         .then((r) => (r.ok ? r.json() : null))
         .then((d: { configuredKeySources?: string[] } | null) => {
@@ -351,6 +421,28 @@ export function GameModal({
     }
   };
 
+  const handleSaveCoverOffline = async () => {
+    if (!cover.startsWith('http://') && !cover.startsWith('https://')) return;
+    setBusy(true);
+    setError('');
+    try {
+      const res = await fetch(cover, { mode: 'cors' });
+      if (!res.ok) throw new Error('Image server rejected download.');
+      const blob = await res.blob();
+      if (!blob.type.startsWith('image/')) throw new Error('URL did not return an image.');
+      const file = new File([blob], 'cover.jpg', { type: blob.type });
+      const dataUrl = await compressImageFile(file, 'cover');
+      setCover(dataUrl);
+      setCoverUrlInput('');
+    } catch {
+      setError(
+        'Could not embed this remote image (CORS blocked by host). Save it to your device and click Upload for full offline portability.'
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleAddLink = () => {
     const safe = sanitizeUrl(newLinkUrl);
     if (!safe) {
@@ -407,6 +499,20 @@ export function GameModal({
         .map((s) => s.trim())
         .filter(Boolean);
 
+    const parseEst = (raw: string): number | null => {
+      if (raw.trim() === '') return null;
+      const n = Number(raw);
+      return Number.isFinite(n) && n >= 0 ? Math.round(n * 10) / 10 : null;
+    };
+    const nextMain = timeEstimatesEnabled ? parseEst(estMainHours) : game?.timeEstimate?.mainHours ?? null;
+    const nextExtras = timeEstimatesEnabled
+      ? parseEst(estExtrasHours)
+      : game?.timeEstimate?.extrasHours ?? null;
+    const nextComp = timeEstimatesEnabled
+      ? parseEst(estCompHours)
+      : game?.timeEstimate?.completionistHours ?? null;
+    const hasAnyEstimate = nextMain != null || nextExtras != null || nextComp != null;
+
     const record: GameRecord = {
       id: isEdit && game ? game.id : uid(),
       title: trimmedTitle,
@@ -443,6 +549,13 @@ export function GameModal({
         serialCode: serialCode.trim(),
         verifiedBackup,
       },
+      timeEstimate: hasAnyEstimate
+        ? {
+            mainHours: nextMain,
+            extrasHours: nextExtras,
+            completionistHours: nextComp,
+          }
+        : undefined,
     };
 
     setBusy(true);
@@ -475,6 +588,9 @@ export function GameModal({
         setArchiveVersion('');
         setSerialCode('');
         setVerifiedBackup(false);
+        setEstMainHours('');
+        setEstExtrasHours('');
+        setEstCompHours('');
         setCreatingNewIp(false);
         setNewIpName('');
         setSection('basic');
@@ -574,31 +690,112 @@ export function GameModal({
                   <label className="block text-xs font-medium text-[#9CA3AC]">
                     Title *
                   </label>
-                  <button
-                    type="button"
-                    onClick={() => void handleLookup()}
-                    disabled={lookupLoading}
-                    className="inline-flex items-center gap-1 text-[11px] font-medium text-[#9CA3AC] hover:text-[#F0F2F4] cursor-pointer disabled:opacity-50"
-                  >
-                    {lookupLoading ? (
-                      <Loader2 className="w-3 h-3 animate-spin" />
-                    ) : (
-                      <Search className="w-3 h-3" />
+                  <div className="flex items-center gap-3">
+                    {!isEdit && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSuggestionsOpen((prev) => !prev);
+                          setLookupOpen(false);
+                        }}
+                        className="inline-flex items-center gap-1 text-[11px] font-medium text-[#9CA3AC] hover:text-[#F0F2F4] cursor-pointer"
+                      >
+                        <span>
+                          {suggestionsOpen
+                            ? 'Hide Suggestions'
+                            : `Suggestions (${suggestionsList.length})`}
+                        </span>
+                      </button>
                     )}
-                    <span>Lookup Metadata (Free APIs)</span>
-                  </button>
+                    {metadataApisEnabled && (
+                      <button
+                        type="button"
+                        onClick={() => void handleLookup()}
+                        disabled={lookupLoading}
+                        className="inline-flex items-center gap-1 text-[11px] font-medium text-[#9CA3AC] hover:text-[#F0F2F4] cursor-pointer disabled:opacity-50"
+                      >
+                        {lookupLoading ? (
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                        ) : (
+                          <Search className="w-3 h-3" />
+                        )}
+                        <span>Lookup Metadata (Plugin)</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
                 <input
                   ref={titleRef}
                   type="text"
                   required
                   value={title}
-                  onChange={(e) => setTitle(e.target.value)}
+                  onFocus={() => {
+                    if (!isEdit && !lookupOpen) setSuggestionsOpen(true);
+                  }}
+                  onChange={(e) => {
+                    setTitle(e.target.value);
+                    if (!isEdit) setSuggestionsOpen(true);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape' && suggestionsOpen) {
+                      e.stopPropagation();
+                      setSuggestionsOpen(false);
+                    }
+                  }}
                   placeholder="e.g. Elden Ring"
                   className="w-full bg-[#16181A] border border-white/[0.08] rounded-md px-3 py-2 text-sm text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#5B9BF0]"
                 />
 
-                {lookupOpen && (
+                {!isEdit && suggestionsOpen && titleSuggestions.length > 0 && (
+                  <div className="mt-2 rounded-md bg-[#16181A] border border-white/[0.1] overflow-hidden">
+                    <div className="px-3 py-1.5 flex items-center justify-between border-b border-white/[0.06] bg-[#191C1F]">
+                      <span className="text-[11px] text-[#6E7681]">
+                        Offline suggestions — fills title, developer &amp; year
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setSuggestionsOpen(false)}
+                        className="text-[11px] text-[#6E7681] hover:text-[#F0F2F4] cursor-pointer"
+                      >
+                        Close
+                      </button>
+                    </div>
+                    <div className="max-h-52 overflow-y-auto divide-y divide-white/[0.06]">
+                      {titleSuggestions.map((entry) => {
+                        const alreadyAdded = existingTitles?.has(
+                          entry.title.trim().toLowerCase()
+                        );
+                        return (
+                          <button
+                            key={`${entry.title}-${entry.releaseYear}`}
+                            type="button"
+                            onClick={() => handleApplySuggestion(entry)}
+                            className="w-full text-left px-3 py-2 flex items-center justify-between gap-3 hover:bg-[#1D2023] transition-colors cursor-pointer"
+                          >
+                            <div className="min-w-0">
+                              <div className="text-xs font-medium text-[#F0F2F4] truncate">
+                                {entry.title}
+                              </div>
+                              <div className="text-[11px] text-[#6E7681] truncate">
+                                {entry.developer}
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-2 shrink-0">
+                              {alreadyAdded && (
+                                <span className="text-[10px] text-[#6E7681]">Added</span>
+                              )}
+                              <span className="text-[11px] font-num text-[#9CA3AC]">
+                                {entry.releaseYear}
+                              </span>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {metadataApisEnabled && lookupOpen && (
                   <div className="mt-2.5 p-3 rounded-md bg-[#16181A] border border-white/[0.1] space-y-2.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
@@ -717,14 +914,20 @@ export function GameModal({
                   </label>
                   <div className="flex items-center gap-3">
                     <div
-                      className="w-[52px] h-[74px] rounded-md bg-[#16181A] border border-dashed border-white/15 bg-cover bg-center shrink-0 flex items-center justify-center text-[10px] text-[#6E7681]"
-                      style={
-                        cover
-                          ? { backgroundImage: `url('${cover}')`, borderStyle: 'solid' }
-                          : undefined
-                      }
+                      className={`w-[52px] h-[74px] rounded-md bg-[#16181A] border overflow-hidden shrink-0 flex items-center justify-center text-[10px] text-[#6E7681] ${
+                        cover ? 'border-white/15 border-solid' : 'border-dashed border-white/15'
+                      }`}
                     >
-                      {!cover && '2:3'}
+                      {cover ? (
+                        <img
+                          src={cover}
+                          alt=""
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        '2:3'
+                      )}
                     </div>
                     <div className="flex-1 space-y-2 min-w-0">
                       <div className="flex items-center gap-2">
@@ -742,6 +945,17 @@ export function GameModal({
                         >
                           Upload
                         </button>
+                        {cover && (cover.startsWith('http://') || cover.startsWith('https://')) && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleSaveCoverOffline()}
+                            title="Embed this image locally inside your portable archive"
+                            className="text-xs text-[#7AB0F5] hover:underline cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                          >
+                            Save Offline
+                          </button>
+                        )}
                         {cover && (
                           <button
                             type="button"
@@ -795,14 +1009,20 @@ export function GameModal({
                   </label>
                   <div className="flex items-center gap-3">
                     <div
-                      className="w-[104px] h-[58px] rounded-md bg-[#16181A] border border-dashed border-white/15 bg-cover bg-center shrink-0 flex items-center justify-center text-[10px] text-[#6E7681]"
-                      style={
-                        background
-                          ? { backgroundImage: `url('${background}')`, borderStyle: 'solid' }
-                          : undefined
-                      }
+                      className={`w-[104px] h-[58px] rounded-md bg-[#16181A] border overflow-hidden shrink-0 flex items-center justify-center text-[10px] text-[#6E7681] ${
+                        background ? 'border-white/15 border-solid' : 'border-dashed border-white/15'
+                      }`}
                     >
-                      {!background && '16:9'}
+                      {background ? (
+                        <img
+                          src={background}
+                          alt=""
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        '16:9'
+                      )}
                     </div>
                     <div className="flex flex-col items-start gap-1.5">
                       <input
@@ -1155,6 +1375,61 @@ export function GameModal({
                   />
                 </div>
               </div>
+
+              {timeEstimatesEnabled && (
+                <div className="pt-3 border-t border-white/[0.08] space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-medium text-[#F0F2F4]">
+                      Time Estimates (Hours)
+                    </label>
+                    <span className="text-[11px] text-[#6E7681]">Manual · Plugin</span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-[11px] text-[#9CA3AC] mb-1">
+                        Main Story
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        step={0.5}
+                        value={estMainHours}
+                        onChange={(e) => setEstMainHours(e.target.value)}
+                        placeholder="e.g. 20"
+                        className="w-full bg-[#16181A] border border-white/[0.08] rounded-md px-3 py-2 text-sm font-num text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#5B9BF0]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-[#9CA3AC] mb-1">
+                        Main + Extras
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        step={0.5}
+                        value={estExtrasHours}
+                        onChange={(e) => setEstExtrasHours(e.target.value)}
+                        placeholder="e.g. 32"
+                        className="w-full bg-[#16181A] border border-white/[0.08] rounded-md px-3 py-2 text-sm font-num text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#5B9BF0]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-[#9CA3AC] mb-1">
+                        100%
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        step={0.5}
+                        value={estCompHours}
+                        onChange={(e) => setEstCompHours(e.target.value)}
+                        placeholder="e.g. 50"
+                        className="w-full bg-[#16181A] border border-white/[0.08] rounded-md px-3 py-2 text-sm font-num text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#5B9BF0]"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
             </>
           )}
 

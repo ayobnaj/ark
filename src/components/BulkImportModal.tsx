@@ -134,7 +134,7 @@ export function BulkImportModal({
     if (mode === 'list') {
       const lines = titlesText
         .split(/\r?\n/)
-        .map((l) => l.trim().replace(/^[-*•\d.)]+\s*/, '').trim())
+        .map((l) => l.trim().replace(/^(?:[-*•]\s+|\d+[.)]\s+)/, '').trim())
         .filter(Boolean);
 
       for (const title of lines) {
@@ -225,6 +225,9 @@ export function BulkImportModal({
     const verIdx = idx(['archive version', 'version']);
     const serialIdx = idx(['serial code', 'serial']);
     const backupIdx = idx(['backup verified', 'verified']);
+    const estMainIdx = idx(['main hours', 'est main', 'est. main']);
+    const estExtrasIdx = idx(['extras hours', 'est extras', 'est. extras']);
+    const estCompIdx = idx(['100% hours', 'completionist hours', 'est 100%']);
     const notesIdx = idx(['notes', 'note']);
 
     for (let r = 1; r < rows.length; r += 1) {
@@ -251,6 +254,15 @@ export function BulkImportModal({
         franchiseIdx >= 0 ? (cols[franchiseIdx] || '').trim().toLowerCase() : '';
       const verifiedRaw = backupIdx >= 0 ? (cols[backupIdx] || '').trim().toLowerCase() : '';
       const favRaw = favIdx >= 0 ? (cols[favIdx] || '').trim().toLowerCase() : '';
+
+      const parseOptHours = (colIdx: number) => {
+        if (colIdx < 0 || !cols[colIdx]) return null;
+        const val = Number(cols[colIdx]);
+        return Number.isFinite(val) && val >= 0 ? Math.round(val * 10) / 10 : null;
+      };
+      const estMain = parseOptHours(estMainIdx);
+      const estExtras = parseOptHours(estExtrasIdx);
+      const estComp = parseOptHours(estCompIdx);
 
       ready.push({
         id: uid(),
@@ -292,6 +304,10 @@ export function BulkImportModal({
           serialCode: serialIdx >= 0 ? cols[serialIdx] || '' : '',
           verifiedBackup: verifiedRaw === 'yes' || verifiedRaw === 'true' || verifiedRaw === '1',
         },
+        timeEstimate:
+          estMain != null || estExtras != null || estComp != null
+            ? { mainHours: estMain, extrasHours: estExtras, completionistHours: estComp }
+            : undefined,
       });
     }
 

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
-import { uid } from '../constants';
+import { localTodayIso, uid } from '../constants';
 import { ExperienceRecord, GameRecord } from '../types';
 
 interface ExperienceModalProps {
@@ -35,7 +35,7 @@ export function ExperienceModal({
       setIsReplay(Boolean(experience.isReplay));
       setNotes(experience.notes || '');
     } else {
-      setStartedAt(new Date().toISOString().slice(0, 10));
+      setStartedAt(localTodayIso());
       setFinishedAt('');
       setHours('');
       setIsReplay(false);
@@ -63,6 +63,15 @@ export function ExperienceModal({
     } finally {
       setBusy(false);
     }
+  };
+
+  const addDuration = (delta: number) => {
+    setHours((prev) => {
+      const current = Number(prev);
+      const base = Number.isFinite(current) && current > 0 ? current : 0;
+      const next = Math.round((base + delta) * 10) / 10;
+      return String(next);
+    });
   };
 
   return (
@@ -124,6 +133,7 @@ export function ExperienceModal({
                 type="number"
                 min={0}
                 step={0.5}
+                autoFocus
                 value={hours}
                 onChange={(e) => setHours(e.target.value)}
                 placeholder="0"
@@ -145,14 +155,45 @@ export function ExperienceModal({
             </div>
           </div>
 
+          <div className="flex flex-wrap items-center gap-1.5 -mt-2">
+            {[0.5, 1, 2, 3].map((step) => (
+              <button
+                key={step}
+                type="button"
+                onClick={() => addDuration(step)}
+                className="px-2 py-1 rounded text-[11px] font-num bg-[#16181A] border border-white/[0.08] text-[#9CA3AC] hover:text-[#F0F2F4] hover:border-white/20 transition-colors cursor-pointer"
+              >
+                +{step}h
+              </button>
+            ))}
+            {hours.trim() !== '' && (
+              <button
+                type="button"
+                onClick={() => setHours('')}
+                className="px-2 py-1 rounded text-[11px] text-[#6E7681] hover:text-[#F0F2F4] transition-colors cursor-pointer"
+              >
+                Clear
+              </button>
+            )}
+          </div>
+
           <div>
-            <label className="block text-xs font-medium text-[#9CA3AC] mb-1.5">
-              Session Notes
-            </label>
+            <div className="flex items-center justify-between mb-1.5">
+              <label className="block text-xs font-medium text-[#9CA3AC]">
+                Session Notes
+              </label>
+              <span className="text-[10px] text-[#6E7681]">Ctrl+Enter to save</span>
+            </div>
             <textarea
               rows={3}
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
+              onKeyDown={(e) => {
+                if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && !busy) {
+                  e.preventDefault();
+                  e.currentTarget.form?.requestSubmit();
+                }
+              }}
               placeholder="Progress, milestones, or thoughts from this session..."
               className="w-full bg-[#16181A] border border-white/[0.08] rounded-md px-3 py-2 text-sm text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#5B9BF0]"
             />

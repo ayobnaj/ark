@@ -129,14 +129,20 @@ export function IpModal({ isOpen, ip, onClose, onSave }: IpModalProps) {
               </label>
               <div className="flex items-center gap-3">
                 <div
-                  className="w-[52px] h-[74px] rounded-md bg-[#16181A] border border-dashed border-white/15 bg-cover bg-center flex items-center justify-center text-[10px] text-[#6E7681] shrink-0"
-                  style={
-                    cover
-                      ? { backgroundImage: `url('${cover}')`, borderStyle: 'solid' }
-                      : undefined
-                  }
+                  className={`w-[52px] h-[74px] rounded-md bg-[#16181A] border overflow-hidden flex items-center justify-center text-[10px] text-[#6E7681] shrink-0 ${
+                    cover ? 'border-white/15 border-solid' : 'border-dashed border-white/15'
+                  }`}
                 >
-                  {!cover && '2:3'}
+                  {cover ? (
+                    <img
+                      src={cover}
+                      alt=""
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    '2:3'
+                  )}
                 </div>
                 <input
                   ref={coverFileRef}
@@ -172,14 +178,20 @@ export function IpModal({ isOpen, ip, onClose, onSave }: IpModalProps) {
               </label>
               <div className="flex items-center gap-3">
                 <div
-                  className="w-[104px] h-[58px] rounded-md bg-[#16181A] border border-dashed border-white/15 bg-cover bg-center flex items-center justify-center text-[10px] text-[#6E7681] shrink-0"
-                  style={
-                    background
-                      ? { backgroundImage: `url('${background}')`, borderStyle: 'solid' }
-                      : undefined
-                  }
+                  className={`w-[104px] h-[58px] rounded-md bg-[#16181A] border overflow-hidden flex items-center justify-center text-[10px] text-[#6E7681] shrink-0 ${
+                    background ? 'border-white/15 border-solid' : 'border-dashed border-white/15'
+                  }`}
                 >
-                  {!background && '16:9'}
+                  {background ? (
+                    <img
+                      src={background}
+                      alt=""
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    '16:9'
+                  )}
                 </div>
                 <input
                   ref={bgFileRef}

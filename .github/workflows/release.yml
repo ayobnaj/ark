@@ -37,6 +37,9 @@ jobs:
       - name: Build production bundle
         run: npm run build
 
+      - name: Verify production bundle
+        run: test -f dist/index.html && test -f dist/manifest.webmanifest
+
       - name: Create release zip
         run: zip -r game-archive-dist.zip dist server.ts package.json .env.example README.md
 

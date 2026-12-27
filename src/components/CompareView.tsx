@@ -7,6 +7,7 @@ import { CoverArt } from './CoverArt';
 interface CompareViewProps {
   games: GameRecord[];
   gameHoursMap: Map<string, number>;
+  timeEstimatesEnabled?: boolean;
   onOpenGame: (id: string) => void;
 }
 
@@ -21,6 +22,7 @@ interface CompareRow {
 export function CompareView({
   games,
   gameHoursMap,
+  timeEstimatesEnabled = false,
   onOpenGame,
 }: CompareViewProps) {
   const sortedGames = useMemo(
@@ -157,8 +159,36 @@ export function CompareView({
         left: (leftGame.tags || []).length ? (leftGame.tags || []).join(', ') : '—',
         right: (rightGame.tags || []).length ? (rightGame.tags || []).join(', ') : '—',
       },
+      ...(timeEstimatesEnabled
+        ? [
+            {
+              label: 'Est. Main Story',
+              left:
+                leftGame.timeEstimate?.mainHours != null
+                  ? `${formatNumber(leftGame.timeEstimate.mainHours, 1)}h`
+                  : '—',
+              right:
+                rightGame.timeEstimate?.mainHours != null
+                  ? `${formatNumber(rightGame.timeEstimate.mainHours, 1)}h`
+                  : '—',
+              numeric: true,
+            },
+            {
+              label: 'Est. 100%',
+              left:
+                leftGame.timeEstimate?.completionistHours != null
+                  ? `${formatNumber(leftGame.timeEstimate.completionistHours, 1)}h`
+                  : '—',
+              right:
+                rightGame.timeEstimate?.completionistHours != null
+                  ? `${formatNumber(rightGame.timeEstimate.completionistHours, 1)}h`
+                  : '—',
+              numeric: true,
+            },
+          ]
+        : []),
     ];
-  }, [leftGame, rightGame, gameHoursMap]);
+  }, [leftGame, rightGame, gameHoursMap, timeEstimatesEnabled]);
 
   if (sortedGames.length < 2) {
     return (
@@ -172,7 +202,7 @@ export function CompareView({
         <div className="py-16 border border-white/[0.08] rounded-lg bg-[#1D2023] text-center space-y-2">
           <p className="text-sm text-[#9CA3AC]">Add at least two games to compare them.</p>
           <p className="text-xs text-[#6E7681]">
-            Currently {sortedGames.length} title in your archive.
+            Currently {sortedGames.length} {sortedGames.length === 1 ? 'title' : 'titles'} in your archive.
           </p>
         </div>
       </div>

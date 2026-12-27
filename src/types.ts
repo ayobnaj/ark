@@ -62,6 +62,17 @@ export interface PreservationInfo {
   verifiedBackup: boolean;
 }
 
+export interface TimeEstimate {
+  mainHours: number | null;
+  extrasHours: number | null;
+  completionistHours: number | null;
+}
+
+export interface PluginState {
+  timeEstimates: boolean;
+  metadataApis: boolean;
+}
+
 export interface CustomListRecord {
   id: string;
   name: string;
@@ -83,6 +94,7 @@ export type RouteId =
   | 'compare'
   | 'history'
   | 'backlog'
+  | 'suggestions'
   | 'statistics'
   | 'settings'
   | 'game';
@@ -108,7 +120,8 @@ export type SortOption =
   | 'year-desc'
   | 'year-asc'
   | 'added-desc'
-  | 'price-desc';
+  | 'price-desc'
+  | 'estimate-asc';
 
 export interface GameRecord {
   id: string;
@@ -142,6 +155,8 @@ export interface GameRecord {
   dlcs?: DlcRecord[];
   diary?: DiaryEntry[];
   preservation?: PreservationInfo;
+  // Optional Time Estimates plugin data (manual, local, portable)
+  timeEstimate?: TimeEstimate;
 }
 
 export interface ExperienceRecord {
@@ -172,6 +187,7 @@ export interface ArchiveExportPayload {
   experiences: ExperienceRecord[];
   ips: IpRecord[];
   customLists?: CustomListRecord[];
+  plugins?: PluginState;
 }
 
 export interface FreeApiEntry {
