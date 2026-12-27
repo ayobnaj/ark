@@ -12,7 +12,17 @@ const USER_AGENT = 'GameArchiveLocal/1.0 (Manual Offline-First Catalog)';
 
 export interface LookupResult {
   id: string;
-  source: 'Steam' | 'GOG' | 'PCGamingWiki' | 'FreeToGame';
+  source:
+    | 'Steam'
+    | 'GOG'
+    | 'PCGamingWiki'
+    | 'FreeToGame'
+    | 'Wikidata'
+    | 'RAWG'
+    | 'IGDB'
+    | 'TheGamesDB'
+    | 'MobyGames'
+    | 'SteamGridDB';
   title: string;
   releaseYear: number | null;
   developer: string;
@@ -271,6 +281,339 @@ async function searchPcgw(query: string): Promise<LookupResult[]> {
   return results;
 }
 
+async function searchWikidata(query: string): Promise<LookupResult[]> {
+  const searchParams = new URLSearchParams({
+    action: 'wbsearchentities',
+    search: query,
+    language: 'en',
+    limit: '8',
+    format: 'json',
+  });
+  const searchData = await fetchJson(`https://www.wikidata.org/w/api.php?${searchParams.toString()}`);
+  if (!searchData || typeof searchData !== 'object') return [];
+  const rawItems = (searchData as Record<string, unknown>).search;
+  if (!Array.isArray(rawItems) || rawItems.length === 0) return [];
+
+  // Prioritize entries whose description mentions video game / game
+  const candidates = rawItems
+    .filter((it): it is Record<string, unknown> => Boolean(it && typeof it === 'object'))
+    .filter((it) => {
+      const desc = cleanText(it.description).toLowerCase();
+      return !desc || desc.includes('video game') || desc.includes('game');
+    })
+    .slice(0, 5);
+
+  if (candidates.length === 0) return [];
+  const ids = candidates.map((c) => String(c.id || '')).filter((id) => /^Q\d+$/.test(id));
+  if (ids.length === 0) return [];
+
+  const getParams = new URLSearchParams({
+    action: 'wbgetentities',
+    ids: ids.join('|'),
+    props: 'labels|descriptions|claims|sitelinks',
+    languages: 'en',
+    format: 'json',
+  });
+  const entitiesData = await fetchJson(`https://www.wikidata.org/w/api.php?${getParams.toString()}`);
+  const entities =
+    entitiesData && typeof entitiesData === 'object'
+      ? ((entitiesData as Record<string, unknown>).entities as Record<string, unknown> | undefined)
+      : undefined;
+
+  const results: LookupResult[] = [];
+  for (const id of ids) {
+    const entity = entities?.[id] as Record<string, unknown> | undefined;
+    if (!entity) continue;
+    const labels = entity.labels as Record<string, { value?: string }> | undefined;
+    const descs = entity.descriptions as Record<string, { value?: string }> | undefined;
+    const title = cleanText(labels?.en?.value);
+    if (!title) continue;
+    const desc = cleanText(descs?.en?.value);
+    if (desc && !desc.toLowerCase().includes('game')) continue;
+
+    const claims = (entity.claims || {}) as Record<string, Array<{ mainsnak?: { datavalue?: { value?: unknown } } }>>;
+    const pubClaim = claims.P577?.[0]?.mainsnak?.datavalue?.value as { time?: string } | undefined;
+    const steamClaim = claims.P1733?.[0]?.mainsnak?.datavalue?.value;
+    const steamAppId = typeof steamClaim === 'string' && /^\d+$/.test(steamClaim) ? steamClaim : '';
+    const sitelinks = entity.sitelinks as Record<string, { title?: string }> | undefined;
+    const enWikiTitle = sitelinks?.enwiki?.title;
+
+    results.push({
+      id: `wd-${id}`,
+      source: 'Wikidata',
+      title,
+      releaseYear: parseYear(pubClaim?.time),
+      developer: '',
+      publisher: '',
+      platforms: [],
+      genres: [],
+      language: '',
+      storefront: steamAppId ? 'Steam' : '',
+      cover: steamAppId
+        ? `https://cdn.cloudflare.steamstatic.com/steam/apps/${steamAppId}/library_600x900.jpg`
+        : '',
+      background: steamAppId
+        ? `https://cdn.cloudflare.steamstatic.com/steam/apps/${steamAppId}/header.jpg`
+        : '',
+      summary: desc,
+      linkLabel: enWikiTitle ? 'Wikipedia' : 'Wikidata',
+      linkUrl: enWikiTitle
+        ? `https://en.wikipedia.org/wiki/${encodeURIComponent(enWikiTitle.replace(/ /g, '_'))}`
+        : `https://www.wikidata.org/wiki/${id}`,
+      steamAppId: steamAppId || undefined,
+      needsSteamEnrich: Boolean(steamAppId),
+    });
+  }
+  return results.slice(0, 4);
+}
+
+// Optional server-side key-based API connectors (gracefully skipped unless env vars are configured)
+async function searchRawg(query: string): Promise<LookupResult[]> {
+  const key = process.env.RAWG_API_KEY?.trim();
+  if (!key) return [];
+  const params = new URLSearchParams({ key, search: query, page_size: '5' });
+  const data = await fetchJson(`https://api.rawg.io/api/games?${params.toString()}`);
+  if (!data || typeof data !== 'object') return [];
+  const items = (data as Record<string, unknown>).results;
+  if (!Array.isArray(items)) return [];
+
+  return items
+    .filter((it): it is Record<string, unknown> => Boolean(it && typeof it === 'object'))
+    .map((g) => {
+      const genres = Array.isArray(g.genres)
+        ? g.genres.map((x) => cleanText((x as Record<string, unknown>)?.name)).filter(Boolean)
+        : [];
+      const platforms = Array.isArray(g.parent_platforms)
+        ? g.parent_platforms
+            .map((p) => cleanText(((p as Record<string, unknown>)?.platform as Record<string, unknown>)?.name))
+            .filter(Boolean)
+        : [];
+      const slug = typeof g.slug === 'string' ? g.slug : '';
+      return {
+        id: `rawg-${String(g.id)}`,
+        source: 'RAWG' as const,
+        title: cleanText(g.name),
+        releaseYear: parseYear(g.released),
+        developer: '',
+        publisher: '',
+        platforms,
+        genres,
+        language: '',
+        storefront: '',
+        cover: '',
+        background: typeof g.background_image === 'string' ? g.background_image : '',
+        summary: '',
+        linkLabel: slug ? 'RAWG' : '',
+        linkUrl: slug ? `https://rawg.io/games/${encodeURIComponent(slug)}` : '',
+      };
+    });
+}
+
+let igdbTokenCache: { token: string; expiresAt: number } | null = null;
+
+async function getIgdbToken(): Promise<string | null> {
+  const clientId = process.env.TWITCH_CLIENT_ID?.trim();
+  const clientSecret = process.env.TWITCH_CLIENT_SECRET?.trim();
+  if (!clientId || !clientSecret) return null;
+  if (igdbTokenCache && Date.now() < igdbTokenCache.expiresAt) return igdbTokenCache.token;
+
+  const res = await fetch(
+    `https://id.twitch.tv/oauth2/token?client_id=${encodeURIComponent(clientId)}&client_secret=${encodeURIComponent(clientSecret)}&grant_type=client_credentials`,
+    { method: 'POST', signal: AbortSignal.timeout(7500) }
+  );
+  if (!res.ok) return null;
+  const json = (await res.json()) as { access_token?: string; expires_in?: number };
+  if (!json.access_token) return null;
+  igdbTokenCache = {
+    token: json.access_token,
+    expiresAt: Date.now() + Math.max(60, (json.expires_in || 3600) - 120) * 1000,
+  };
+  return json.access_token;
+}
+
+async function searchIgdb(query: string): Promise<LookupResult[]> {
+  const clientId = process.env.TWITCH_CLIENT_ID?.trim();
+  if (!clientId) return [];
+  const token = await getIgdbToken();
+  if (!token) return [];
+  const safeQ = query.replace(/"/g, '').trim();
+  const body = `search "${safeQ}"; fields name,first_release_date,summary,slug,genres.name,platforms.name,cover.image_id,involved_companies.developer,involved_companies.publisher,involved_companies.company.name; limit 5;`;
+  const res = await fetch('https://api.igdb.com/v4/games', {
+    method: 'POST',
+    headers: {
+      'Client-ID': clientId,
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'text/plain',
+      Accept: 'application/json',
+    },
+    body,
+    signal: AbortSignal.timeout(7500),
+  });
+  if (!res.ok) throw new Error(`IGDB ${res.status}`);
+  const items = await res.json();
+  if (!Array.isArray(items)) return [];
+
+  return items.map((g: Record<string, unknown>) => {
+    const coverObj = g.cover as { image_id?: string } | undefined;
+    const coverUrl = coverObj?.image_id
+      ? `https://images.igdb.com/igdb/image/upload/t_cover_big/${coverObj.image_id}.jpg`
+      : '';
+    const genres = Array.isArray(g.genres)
+      ? g.genres.map((x) => cleanText((x as Record<string, unknown>)?.name)).filter(Boolean)
+      : [];
+    const platforms = Array.isArray(g.platforms)
+      ? g.platforms.map((x) => cleanText((x as Record<string, unknown>)?.name)).filter(Boolean)
+      : [];
+    const companies = Array.isArray(g.involved_companies)
+      ? (g.involved_companies as Array<{ developer?: boolean; publisher?: boolean; company?: { name?: string } }>)
+      : [];
+    const devs = companies.filter((c) => c.developer && c.company?.name).map((c) => c.company!.name!);
+    const pubs = companies.filter((c) => c.publisher && c.company?.name).map((c) => c.company!.name!);
+    const unix = typeof g.first_release_date === 'number' ? g.first_release_date : null;
+    const year = unix ? new Date(unix * 1000).getUTCFullYear() : null;
+    const slug = typeof g.slug === 'string' ? g.slug : '';
+
+    return {
+      id: `igdb-${String(g.id)}`,
+      source: 'IGDB' as const,
+      title: cleanText(g.name),
+      releaseYear: year,
+      developer: devs.join(', '),
+      publisher: pubs.join(', '),
+      platforms,
+      genres,
+      language: '',
+      storefront: '',
+      cover: coverUrl,
+      background: '',
+      summary: cleanText(g.summary),
+      linkLabel: slug ? 'IGDB' : '',
+      linkUrl: slug ? `https://www.igdb.com/games/${encodeURIComponent(slug)}` : '',
+    };
+  });
+}
+
+async function searchTheGamesDb(query: string): Promise<LookupResult[]> {
+  const key = process.env.THEGAMESDB_API_KEY?.trim();
+  if (!key) return [];
+  const params = new URLSearchParams({ apikey: key, name: query });
+  const data = await fetchJson(`https://api.thegamesdb.net/v1/Games/ByGameName?${params.toString()}`);
+  if (!data || typeof data !== 'object') return [];
+  const games = ((data as Record<string, unknown>).data as Record<string, unknown> | undefined)?.games;
+  if (!Array.isArray(games)) return [];
+
+  return games.slice(0, 5).map((g: Record<string, unknown>) => ({
+    id: `tgdb-${String(g.id)}`,
+    source: 'TheGamesDB' as const,
+    title: cleanText(g.game_title),
+    releaseYear: parseYear(g.release_date),
+    developer: '',
+    publisher: '',
+    platforms: [],
+    genres: [],
+    language: '',
+    storefront: '',
+    cover: '',
+    background: '',
+    summary: '',
+    linkLabel: 'TheGamesDB',
+    linkUrl: `https://thegamesdb.net/game.php?id=${encodeURIComponent(String(g.id))}`,
+  }));
+}
+
+async function searchMobyGames(query: string): Promise<LookupResult[]> {
+  const key = process.env.MOBYGAMES_API_KEY?.trim();
+  if (!key) return [];
+  const params = new URLSearchParams({ api_key: key, title: query, limit: '5' });
+  const data = await fetchJson(`https://api.mobygames.com/v1/games?${params.toString()}`);
+  if (!data || typeof data !== 'object') return [];
+  const games = (data as Record<string, unknown>).games;
+  if (!Array.isArray(games)) return [];
+
+  return games.slice(0, 5).map((g: Record<string, unknown>) => {
+    const genres = Array.isArray(g.genres)
+      ? g.genres.map((x) => cleanText((x as Record<string, unknown>)?.genre_name)).filter(Boolean)
+      : [];
+    const platforms = Array.isArray(g.platforms)
+      ? g.platforms
+          .map((x) => cleanText((x as Record<string, unknown>)?.platform_name))
+          .filter(Boolean)
+          .slice(0, 4)
+      : [];
+    const sampleCover = g.sample_cover as { thumbnail_image?: string; image?: string } | undefined;
+    return {
+      id: `moby-${String(g.game_id)}`,
+      source: 'MobyGames' as const,
+      title: cleanText(g.title),
+      releaseYear: parseYear(platforms.length && (g.platforms as Array<{ first_release_date?: string }>)[0]?.first_release_date),
+      developer: '',
+      publisher: '',
+      platforms,
+      genres,
+      language: '',
+      storefront: '',
+      cover: sampleCover?.thumbnail_image || sampleCover?.image || '',
+      background: '',
+      summary: cleanText(g.description),
+      linkLabel: 'MobyGames',
+      linkUrl: typeof g.moby_url === 'string' && g.moby_url.startsWith('https://') ? g.moby_url : '',
+    };
+  });
+}
+
+async function searchSteamGridDb(query: string): Promise<LookupResult[]> {
+  const key = process.env.STEAMGRIDDB_API_KEY?.trim();
+  if (!key) return [];
+  const res = await fetch(
+    `https://www.steamgriddb.com/api/v2/search/autocomplete/${encodeURIComponent(query)}`,
+    {
+      headers: { Authorization: `Bearer ${key}`, Accept: 'application/json' },
+      signal: AbortSignal.timeout(7500),
+    }
+  );
+  if (!res.ok) throw new Error(`SteamGridDB ${res.status}`);
+  const data = (await res.json()) as { data?: Array<{ id: number; name: string; release_date?: number }> };
+  if (!Array.isArray(data.data)) return [];
+  const top = data.data.slice(0, 4);
+  const results: LookupResult[] = [];
+  for (const game of top) {
+    let cover = '';
+    try {
+      const gridRes = await fetch(
+        `https://www.steamgriddb.com/api/v2/grids/game/${encodeURIComponent(String(game.id))}?dimensions=600x900&limit=1`,
+        {
+          headers: { Authorization: `Bearer ${key}`, Accept: 'application/json' },
+          signal: AbortSignal.timeout(5000),
+        }
+      );
+      if (gridRes.ok) {
+        const gridData = (await gridRes.json()) as { data?: Array<{ url?: string }> };
+        cover = gridData.data?.[0]?.url || '';
+      }
+    } catch {
+      // Ignore individual cover fetch error
+    }
+    results.push({
+      id: `sgdb-${game.id}`,
+      source: 'SteamGridDB',
+      title: cleanText(game.name),
+      releaseYear: game.release_date ? new Date(game.release_date * 1000).getUTCFullYear() : null,
+      developer: '',
+      publisher: '',
+      platforms: [],
+      genres: [],
+      language: '',
+      storefront: '',
+      cover,
+      background: '',
+      summary: '',
+      linkLabel: 'SteamGridDB',
+      linkUrl: `https://www.steamgriddb.com/game/${game.id}`,
+    });
+  }
+  return results;
+}
+
 async function fetchSteamDetails(appId: string): Promise<LookupResult | null> {
   const url = `https://store.steampowered.com/api/appdetails?appids=${encodeURIComponent(appId)}&l=english`;
   const data = await fetchJson(url);
@@ -350,6 +693,22 @@ async function createServer() {
     cache.set(key, { at: Date.now(), payload });
   };
 
+  app.get('/api/metadata/status', (_req: Request, res: Response) => {
+    const configuredKeySources: string[] = [];
+    if (process.env.RAWG_API_KEY?.trim()) configuredKeySources.push('rawg');
+    if (process.env.TWITCH_CLIENT_ID?.trim() && process.env.TWITCH_CLIENT_SECRET?.trim()) {
+      configuredKeySources.push('igdb');
+    }
+    if (process.env.STEAMGRIDDB_API_KEY?.trim()) configuredKeySources.push('steamgriddb');
+    if (process.env.THEGAMESDB_API_KEY?.trim()) configuredKeySources.push('thegamesdb');
+    if (process.env.MOBYGAMES_API_KEY?.trim()) configuredKeySources.push('mobygames');
+
+    res.json({
+      noKeySources: ['steam', 'gog', 'pcgamingwiki', 'freetogame', 'wikidata'],
+      configuredKeySources,
+    });
+  });
+
   app.get('/api/metadata/search', async (req: Request, res: Response) => {
     const rawQ = typeof req.query.q === 'string' ? req.query.q.trim() : '';
     const source = typeof req.query.source === 'string' ? req.query.source.toLowerCase() : 'all';
@@ -384,6 +743,45 @@ async function createServer() {
     if (source === 'all' || source === 'freetogame') {
       sourcesTried.push('FreeToGame');
       tasks.push(searchFreeToGame(rawQ));
+    }
+    if (source === 'all' || source === 'wikidata') {
+      sourcesTried.push('Wikidata');
+      tasks.push(searchWikidata(rawQ));
+    }
+    if (
+      (source === 'all' || source === 'rawg') &&
+      Boolean(process.env.RAWG_API_KEY?.trim())
+    ) {
+      sourcesTried.push('RAWG');
+      tasks.push(searchRawg(rawQ));
+    }
+    if (
+      (source === 'all' || source === 'igdb') &&
+      Boolean(process.env.TWITCH_CLIENT_ID?.trim() && process.env.TWITCH_CLIENT_SECRET?.trim())
+    ) {
+      sourcesTried.push('IGDB');
+      tasks.push(searchIgdb(rawQ));
+    }
+    if (
+      (source === 'all' || source === 'thegamesdb') &&
+      Boolean(process.env.THEGAMESDB_API_KEY?.trim())
+    ) {
+      sourcesTried.push('TheGamesDB');
+      tasks.push(searchTheGamesDb(rawQ));
+    }
+    if (
+      (source === 'all' || source === 'mobygames') &&
+      Boolean(process.env.MOBYGAMES_API_KEY?.trim())
+    ) {
+      sourcesTried.push('MobyGames');
+      tasks.push(searchMobyGames(rawQ));
+    }
+    if (
+      (source === 'all' || source === 'steamgriddb') &&
+      Boolean(process.env.STEAMGRIDDB_API_KEY?.trim())
+    ) {
+      sourcesTried.push('SteamGridDB');
+      tasks.push(searchSteamGridDb(rawQ));
     }
 
     const settled = await Promise.allSettled(tasks);

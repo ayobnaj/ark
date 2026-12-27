@@ -9,7 +9,7 @@ A minimal, offline-first personal video game archive for cataloging titles, owne
 - **Organization**: Franchises with Grid & Chronological Timeline views, custom lists/shelves (with optional ranked mode), multi-facet library filters, archive maintenance/audit (missing fields & duplicate detection), and bulk edit actions.
 - **Personal Journal**: Multiple play sessions, DLC/Expansion tracking, timestamped Diary & Timeline entries, side-by-side 2-game comparison, and archive statistics.
 - **Bulk Import**: Add games offline from a plain list of titles or a quoted CSV spreadsheet with duplicate detection.
-- **Optional Manual Lookup (No API Keys Required)**: Inside the Add/Edit Game modal, an explicit user-triggered **Lookup Metadata** action queries public no-key endpoints (**Steam / CheapShark**, **GOG Catalog**, **PCGamingWiki**, **FreeToGame**) via a local Express proxy with a bounded 5-minute cache. Zero background requests are sent automatically.
+- **Optional Manual Lookup**: Inside the Add/Edit Game modal, an explicit user-triggered **Lookup Metadata** action queries public no-key endpoints (**Steam / CheapShark**, **GOG Catalog**, **PCGamingWiki**, **Wikidata / Wikipedia**, **FreeToGame**) plus any server-configured key-based APIs (**RAWG**, **IGDB**, **SteamGridDB**, **TheGamesDB**, **MobyGames**) via the Express proxy (`server.ts`) with a bounded 5-minute cache. Zero background requests are sent automatically.
 - **Reserved Disabled Modules**: Local **Plugins**, **Metadata Automation**, **Media Gallery**, **Mods**, and **Game Maps** placeholders remain intentionally disabled.
 
 ## Tech Stack
@@ -34,6 +34,12 @@ npm run lint
 npm run build
 ```
 
+## GitHub Actions & Installable Builds
+
+- **Build & Verify** (`.github/workflows/build.yml`): Runs TypeScript typecheck + production Vite build on every push/PR to `main`/`master` (or manual dispatch), and uploads a downloadable `game-archive-web.zip` artifact in the **Actions** tab.
+- **Release Build** (`.github/workflows/release.yml`): On any version tag (`v*`) or manual dispatch, builds and publishes `game-archive-dist.zip` under **GitHub Releases**.
+
 ## Optional Free Game APIs
 
-The Settings page includes a collapsible directory of 13 verified free game APIs (6 no-key public sources and 7 free-key sources). API keys are never stored in browser UI or committed to Git. See `.env.example` for optional server-side environment variable names if you choose to wire additional providers on your server.
+The Settings page includes a collapsible directory of 13 verified free game APIs (6 no-key public sources and 7 free-key sources). API keys are never stored in browser UI or committed to Git. Set any optional keys in server environment variables / Secrets (see `.env.example`) and the server automatically activates them for manual lookup.
+

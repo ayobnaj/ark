@@ -89,7 +89,8 @@ export function GameModal({
   // Manual free-API metadata lookup (strictly user-initiated)
   const [lookupOpen, setLookupOpen] = useState(false);
   const [lookupLoading, setLookupLoading] = useState(false);
-  const [lookupSource, setLookupSource] = useState<'all' | 'steam' | 'gog' | 'pcgamingwiki' | 'freetogame'>('all');
+  const [lookupSource, setLookupSource] = useState<string>('all');
+  const [configuredKeySources, setConfiguredKeySources] = useState<string[]>([]);
   const [lookupError, setLookupError] = useState('');
   const [lookupOverwrite, setLookupOverwrite] = useState(false);
   const [lookupResults, setLookupResults] = useState<
@@ -217,6 +218,14 @@ export function GameModal({
     setLookupLoading(true);
     setLookupError('');
     setLookupResults([]);
+    if (configuredKeySources.length === 0) {
+      fetch('/api/metadata/status')
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d: { configuredKeySources?: string[] } | null) => {
+          if (d?.configuredKeySources) setConfiguredKeySources(d.configuredKeySources);
+        })
+        .catch(() => {});
+    }
     try {
       const res = await fetch(
         `/api/metadata/search?q=${encodeURIComponent(q)}&source=${encodeURIComponent(lookupSource)}`
@@ -595,23 +604,30 @@ export function GameModal({
                       <div className="flex items-center gap-2">
                         <select
                           value={lookupSource}
-                          onChange={(e) =>
-                            setLookupSource(
-                              e.target.value as
-                                | 'all'
-                                | 'steam'
-                                | 'gog'
-                                | 'pcgamingwiki'
-                                | 'freetogame'
-                            )
-                          }
+                          onChange={(e) => setLookupSource(e.target.value)}
                           className="bg-[#1D2023] border border-white/[0.08] rounded px-2 py-1 text-[11px] text-[#F0F2F4]"
                         >
-                          <option value="all">All no-key sources</option>
+                          <option value="all">All connected sources</option>
                           <option value="steam">Steam / CheapShark</option>
                           <option value="gog">GOG Catalog</option>
                           <option value="pcgamingwiki">PCGamingWiki</option>
+                          <option value="wikidata">Wikidata / Wikipedia</option>
                           <option value="freetogame">FreeToGame</option>
+                          {configuredKeySources.includes('rawg') && (
+                            <option value="rawg">RAWG (server key)</option>
+                          )}
+                          {configuredKeySources.includes('igdb') && (
+                            <option value="igdb">IGDB (server key)</option>
+                          )}
+                          {configuredKeySources.includes('steamgriddb') && (
+                            <option value="steamgriddb">SteamGridDB (server key)</option>
+                          )}
+                          {configuredKeySources.includes('thegamesdb') && (
+                            <option value="thegamesdb">TheGamesDB (server key)</option>
+                          )}
+                          {configuredKeySources.includes('mobygames') && (
+                            <option value="mobygames">MobyGames (server key)</option>
+                          )}
                         </select>
                         <button
                           type="button"
