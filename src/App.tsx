@@ -10,7 +10,6 @@ import React, {
   useState,
 } from 'react';
 import {
-  AlertCircle,
   Archive,
   ArrowDown,
   ArrowLeft,
@@ -35,8 +34,6 @@ import {
   ListPlus,
   Menu,
   MoreHorizontal,
-  PanelLeftClose,
-  PanelLeftOpen,
   Plus,
   Puzzle,
   RefreshCw,
@@ -216,10 +213,6 @@ function readInitialLibrarySize(): LibrarySize {
   return 'md';
 }
 
-function readInitialCollapsed(): boolean {
-  return localStorage.getItem('ga-sidebar-collapsed') === '1';
-}
-
 interface ContextMenuState {
   x: number;
   y: number;
@@ -260,7 +253,6 @@ export default function App() {
   const [selectedIpId, setSelectedIpId] = useState<string | null>(initialHash.ipId);
   const [selectedListId, setSelectedListId] = useState<string | null>(initialHash.listId);
 
-  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(readInitialCollapsed);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   // Library Filters & View State
@@ -328,6 +320,10 @@ export default function App() {
   const [newSugYear, setNewSugYear] = useState('');
   const [apiAuthFilter, setApiAuthFilter] = useState<'all' | 'no-key' | 'free-key'>('all');
   const [freeApisExpanded, setFreeApisExpanded] = useState(false);
+  const [settingsSearch, setSettingsSearch] = useState('');
+  const [settingsCategory, setSettingsCategory] = useState<
+    'all' | 'display' | 'backup' | 'maintenance' | 'plugins' | 'system'
+  >('display');
   const [plugins, setPlugins] = useState<PluginState>(loadPluginState);
   const [lastExportedAt, setLastExportedAt] = useState<string | null>(loadLastExportedAt);
   const [backlogSort, setBacklogSort] = useState<'recent' | 'shortest'>('recent');
@@ -381,10 +377,6 @@ export default function App() {
       active = false;
     };
   }, [refreshStorageEstimate, showToast]);
-
-  useEffect(() => {
-    localStorage.setItem('ga-sidebar-collapsed', sidebarCollapsed ? '1' : '0');
-  }, [sidebarCollapsed]);
 
   useEffect(() => {
     localStorage.setItem('ga-library-size', librarySize);
@@ -1563,28 +1555,26 @@ export default function App() {
         />
       )}
 
-      {/* Collapsible LTR Sidebar */}
+      {/* Fixed Compact LTR Sidebar (icon-only on desktop, drawer with labels on mobile) */}
       <aside
-        className={`fixed md:static inset-y-0 left-0 z-40 flex flex-col bg-[#121416] border-r border-white/[0.08] transition-all duration-200 shrink-0 ${
-          sidebarCollapsed ? 'md:w-[56px]' : 'md:w-[200px]'
-        } w-[200px] ${
+        className={`fixed md:static inset-y-0 left-0 z-40 flex flex-col bg-[#121416] border-r border-white/[0.08] transition-transform duration-200 shrink-0 w-[200px] md:w-[56px] ${
           mobileMenuOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'
         }`}
       >
-        <div className="h-[50px] px-3.5 flex items-center justify-between border-b border-white/[0.08] shrink-0">
+        <div className="h-[50px] px-3.5 md:px-0 flex items-center justify-between md:justify-center border-b border-white/[0.08] shrink-0">
           <button
             type="button"
             onClick={() => navigate('dashboard')}
+            title="Game Archive"
+            aria-label="Game Archive"
             className="flex items-center gap-2 min-w-0 cursor-pointer"
           >
             <div className="w-6 h-6 rounded-md bg-[#24282C] border border-white/[0.1] flex items-center justify-center shrink-0">
               <Archive className="w-3.5 h-3.5 text-[#F0F2F4]" />
             </div>
-            {!sidebarCollapsed && (
-              <span className="text-sm font-semibold text-[#F0F2F4] whitespace-nowrap truncate">
-                Game Archive
-              </span>
-            )}
+            <span className="md:hidden text-sm font-semibold text-[#F0F2F4] whitespace-nowrap truncate">
+              Game Archive
+            </span>
           </button>
           <button
             type="button"
@@ -1606,14 +1596,12 @@ export default function App() {
               route === 'lists' ||
               route === 'list'
             }
-            collapsed={sidebarCollapsed}
             onClick={() => navigate('dashboard')}
           />
           <SidebarItem
             icon={Gamepad2}
             label="Library"
             active={route === 'library' || route === 'game'}
-            collapsed={sidebarCollapsed}
             badge={games.length > 0 ? formatNumber(games.length) : undefined}
             onClick={() => navigate('library')}
           />
@@ -1621,7 +1609,6 @@ export default function App() {
             icon={Layers}
             label="Franchises"
             active={route === 'ips' || route === 'ip'}
-            collapsed={sidebarCollapsed}
             badge={ips.length > 0 ? formatNumber(ips.length) : undefined}
             onClick={() => navigate('ips')}
           />
@@ -1635,35 +1622,18 @@ export default function App() {
               route === 'compare' ||
               route === 'suggestions'
             }
-            collapsed={sidebarCollapsed}
             badge={backlogGames.length > 0 ? formatNumber(backlogGames.length) : undefined}
             onClick={() => navigate('statistics')}
           />
         </nav>
 
-        <div className="p-2 border-t border-white/[0.08] space-y-0.5 shrink-0">
+        <div className="p-2 border-t border-white/[0.08] shrink-0">
           <SidebarItem
             icon={Settings}
             label="Settings"
             active={route === 'settings'}
-            collapsed={sidebarCollapsed}
             onClick={() => navigate('settings')}
           />
-          <button
-            type="button"
-            onClick={() => setSidebarCollapsed((prev) => !prev)}
-            title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            className="hidden md:flex w-full items-center justify-center gap-2 px-2.5 py-1.5 rounded-md text-xs text-[#6E7681] hover:text-[#F0F2F4] hover:bg-[#1D2023] transition-colors cursor-pointer"
-          >
-            {sidebarCollapsed ? (
-              <PanelLeftOpen className="w-4 h-4" />
-            ) : (
-              <>
-                <PanelLeftClose className="w-4 h-4" />
-                <span>Collapse</span>
-              </>
-            )}
-          </button>
         </div>
       </aside>
 
@@ -3616,61 +3586,77 @@ export default function App() {
                 </div>
               )}
 
-              {/* UNIFIED STATISTICS HUB: ANALYTICS + HISTORY + BACKLOG + COMPARE + SUGGESTED GAMES */}
+              {/* UNIFIED STATISTICS HUB: compact VS Code-style two-column layout */}
               {(route === 'statistics' ||
                 route === 'history' ||
                 route === 'backlog' ||
                 route === 'compare' ||
-                route === 'suggestions') && (
-                <div className="animate-fade-up space-y-4 pb-8 max-w-[1280px] mx-auto">
-                  <div className="space-y-2.5">
-                    <div>
-                      <h1 className="text-xl font-bold text-[#F0F2F4]">Statistics</h1>
-                      <p className="text-xs text-[#9CA3AC] mt-0.5">
-                        Analytics, session history, backlog, comparison, and expandable offline suggestions.
-                      </p>
+                route === 'suggestions') && (() => {
+                const statsSections = [
+                  { id: 'statistics', label: 'Analytics', count: null },
+                  { id: 'history', label: 'History', count: experiences.length },
+                  { id: 'backlog', label: 'Backlog', count: backlogGames.length },
+                  { id: 'compare', label: 'Compare', count: null },
+                  { id: 'suggestions', label: 'Suggested Games', count: allSuggestions.length },
+                ] as const;
+                const activeMeta =
+                  statsSections.find((s) => s.id === route) || statsSections[0];
+
+                return (
+                <div className="animate-fade-up pb-8 max-w-[1280px] mx-auto space-y-3">
+                  {/* Top Bar matching Settings */}
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2.5 border-b border-white/[0.08]">
+                    <div className="flex items-baseline gap-2 shrink-0 sm:w-[152px]">
+                      <h1 className="text-base font-semibold text-[#F0F2F4]">Statistics</h1>
+                      <span className="text-[10px] text-[#6E7681]">Local</span>
                     </div>
-                    <div className="flex items-center gap-5 border-b border-white/[0.08] overflow-x-auto">
-                      {(
-                        [
-                          { id: 'statistics', label: 'Analytics', count: null },
-                          { id: 'history', label: 'History', count: experiences.length },
-                          { id: 'backlog', label: 'Backlog', count: backlogGames.length },
-                          { id: 'compare', label: 'Compare', count: null },
-                          {
-                            id: 'suggestions',
-                            label: 'Suggested Games',
-                            count: allSuggestions.length,
-                          },
-                        ] as const
-                      ).map((tab) => {
+                    <div className="flex flex-1 flex-wrap items-center justify-between gap-2 min-w-0 text-xs">
+                      <div className="text-[#9CA3AC] truncate">
+                        <span className="text-[#6E7681]">Statistics / </span>
+                        <span className="text-[#F0F2F4] font-medium">{activeMeta.label}</span>
+                      </div>
+                      <div className="flex items-center gap-3 text-[11px] font-num text-[#6E7681] shrink-0">
+                        <span>{formatNumber(games.length)} titles</span>
+                        <span>{formatNumber(experiences.length)} sessions</span>
+                        <span>{formatNumber(backlogGames.length)} backlog</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Two-column VS Code Layout */}
+                  <div className="flex flex-col sm:flex-row gap-4 items-start">
+                    <nav
+                      aria-label="Statistics sections"
+                      className="w-full sm:w-[152px] shrink-0 flex sm:flex-col gap-0.5 overflow-x-auto sm:overflow-visible border-b sm:border-b-0 border-white/[0.08] pb-1.5 sm:pb-0"
+                    >
+                      {statsSections.map((tab) => {
                         const active = route === tab.id;
                         return (
                           <button
                             key={tab.id}
                             type="button"
                             onClick={() => navigate(tab.id)}
-                            className={`relative pb-2.5 text-xs font-medium whitespace-nowrap flex items-center gap-1.5 transition-colors cursor-pointer ${
+                            className={`relative flex items-center justify-between gap-2 text-left px-2.5 py-1.5 text-xs rounded-sm whitespace-nowrap transition-colors cursor-pointer ${
                               active
-                                ? 'text-[#F0F2F4]'
-                                : 'text-[#6E7681] hover:text-[#9CA3AC]'
+                                ? 'text-[#F0F2F4] bg-[#1D2023] font-medium'
+                                : 'text-[#9CA3AC] hover:text-[#F0F2F4] hover:bg-[#1D2023]/50'
                             }`}
                           >
-                            <span>{tab.label}</span>
+                            {active && (
+                              <span className="hidden sm:block absolute left-0 top-1 bottom-1 w-[2px] bg-[#5B9BF0]" />
+                            )}
+                            <span className="truncate">{tab.label}</span>
                             {tab.count != null && (
-                              <span className="text-[11px] font-num text-[#6E7681]">
+                              <span className="text-[10px] font-num text-[#6E7681] shrink-0">
                                 {formatNumber(tab.count)}
                               </span>
-                            )}
-                            {active && (
-                              <span className="absolute left-0 right-0 bottom-0 h-[1.5px] bg-[#F0F2F4]" />
                             )}
                           </button>
                         );
                       })}
-                    </div>
-                  </div>
+                    </nav>
 
+                    <div className="flex-1 min-w-0 w-full space-y-3">
                   {/* ANALYTICS TAB */}
                   {route === 'statistics' && (
                     <Suspense
@@ -4156,556 +4142,647 @@ export default function App() {
                       </div>
                     );
                   })()}
-                </div>
-              )}
-
-              {/* SETTINGS */}
-              {route === 'settings' && (
-                <div className="animate-fade-up space-y-3.5 pb-10 max-w-[740px] mx-auto">
-                  <div className="space-y-2">
-                    <div>
-                      <h1 className="text-xl font-bold text-[#F0F2F4]">Settings</h1>
-                      <p className="text-xs text-[#9CA3AC] mt-0.5">
-                        Display preferences, portable backups, maintenance, and optional plugins.
-                      </p>
                     </div>
-                    <nav className="flex flex-wrap items-center gap-x-5 gap-y-1 border-b border-white/[0.08] text-xs">
-                      {(
-                        [
-                          { id: 'settings-display', label: 'Display' },
-                          { id: 'settings-backup', label: 'Backup' },
-                          { id: 'settings-maintenance', label: 'Maintenance' },
-                          { id: 'settings-plugins', label: 'Plugins' },
-                        ] as const
-                      ).map((item) => (
-                        <button
-                          key={item.id}
-                          type="button"
-                          onClick={() => {
-                            document
-                              .getElementById(item.id)
-                              ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                          }}
-                          className="pb-2.5 text-[#9CA3AC] hover:text-[#F0F2F4] transition-colors cursor-pointer whitespace-nowrap"
-                        >
-                          {item.label}
-                        </button>
-                      ))}
-                    </nav>
                   </div>
+                </div>
+                );
+              })()}
 
-                  <section
-                    id="settings-display"
-                    className="scroll-mt-4 bg-[#1D2023] border border-white/[0.08] rounded-lg p-4 space-y-3"
-                  >
-                    <div className="flex items-center justify-between">
-                      <div>
-                        <h2 className="text-sm font-semibold text-[#F0F2F4]">
-                          Poster Grid Size
-                        </h2>
-                        <p className="text-xs text-[#9CA3AC] mt-0.5">
-                          Adjust card density in Library, Favorites, and Backlog views.
-                        </p>
+              {/* SETTINGS — compact VS Code-style preferences */}
+              {route === 'settings' && (() => {
+                const q = settingsSearch.trim().toLowerCase();
+                const isSearching = q.length > 0;
+                const matchText = (text: string) =>
+                  !isSearching || text.toLowerCase().includes(q);
+                const showCat = (cat: 'display' | 'backup' | 'maintenance' | 'plugins' | 'system') =>
+                  isSearching || settingsCategory === 'all' || settingsCategory === cat;
+
+                const showDisplayGrid =
+                  showCat('display') &&
+                  matchText('display poster grid size density compact medium large library');
+                const showDisplayStorage =
+                  showCat('display') &&
+                  matchText('display storage local indexeddb portable archive usage backup');
+                const showBackupExport =
+                  showCat('backup') &&
+                  matchText('backup export json csv spreadsheet portable v5');
+                const showBackupImport =
+                  showCat('backup') &&
+                  matchText('backup import restore json csv bulk list merge replace');
+                const showMaintAudit =
+                  showCat('maintenance') &&
+                  matchText('maintenance audit missing cover year dev price unverified backup');
+                const showMaintDupes =
+                  showCat('maintenance') &&
+                  matchText('maintenance duplicates copies titles');
+                const visiblePlugins = showCat('plugins')
+                  ? PLUGIN_DEFINITIONS.filter((p) =>
+                      matchText(`plugins ${p.name} ${p.detail} ${p.description}`)
+                    )
+                  : [];
+                const showMetaAuto =
+                  showCat('plugins') &&
+                  matchText('plugins metadata automation auto sync disabled');
+                const showFreeApis =
+                  plugins.metadataApis &&
+                  showCat('plugins') &&
+                  matchText('plugins free game apis directory endpoint no key');
+                const showSysShortcuts =
+                  showCat('system') &&
+                  matchText('system keyboard shortcuts hotkeys keys windows');
+                const showSysSample =
+                  showCat('system') &&
+                  matchText('system sample data demo reset replace');
+                const showSysClear =
+                  showCat('system') &&
+                  matchText('system clear archive delete remove wipe data');
+
+                const anyVisible =
+                  showDisplayGrid ||
+                  showDisplayStorage ||
+                  showBackupExport ||
+                  showBackupImport ||
+                  showMaintAudit ||
+                  showMaintDupes ||
+                  visiblePlugins.length > 0 ||
+                  showMetaAuto ||
+                  showFreeApis ||
+                  showSysShortcuts ||
+                  showSysSample ||
+                  showSysClear;
+
+                const categories = [
+                  { id: 'display', label: 'Display' },
+                  { id: 'backup', label: 'Backup' },
+                  { id: 'maintenance', label: 'Maintenance' },
+                  { id: 'plugins', label: 'Plugins' },
+                  { id: 'system', label: 'System' },
+                ] as const;
+
+                return (
+                  <div className="animate-fade-up pb-8 max-w-[880px] mx-auto space-y-3">
+                    {/* Top Search Bar */}
+                    <div className="flex flex-col sm:flex-row sm:items-center gap-2 pb-2.5 border-b border-white/[0.08]">
+                      <div className="flex items-baseline gap-2 shrink-0 sm:w-[144px]">
+                        <h1 className="text-base font-semibold text-[#F0F2F4]">Settings</h1>
+                        <span className="text-[10px] text-[#6E7681]">Local</span>
                       </div>
-                      <span className="text-xs text-[#D1D5DB]">
-                        {LIBRARY_SIZE_LABELS[librarySize]}
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0}
-                      max={2}
-                      step={1}
-                      value={LIBRARY_SIZE_ORDER.indexOf(librarySize)}
-                      onChange={(e) => {
-                        const idx = Number(e.target.value);
-                        setLibrarySize(LIBRARY_SIZE_ORDER[idx] || 'md');
-                      }}
-                      className="w-full accent-[#F0F2F4] cursor-pointer"
-                    />
-                    <div className="flex justify-between text-[11px] text-[#6E7681]">
-                      <span>Compact</span>
-                      <span>Medium</span>
-                      <span>Large</span>
-                    </div>
-                  </section>
-
-                  <section className="bg-[#1D2023] border border-white/[0.08] rounded-lg p-4 flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex items-start gap-3">
-                      <HardDrive className="w-4 h-4 text-[#9CA3AC] mt-0.5 shrink-0" />
-                      <div>
-                        <h2 className="text-sm font-semibold text-[#F0F2F4]">
-                          Portable Local Archive
-                        </h2>
-                        <p className="text-xs text-[#9CA3AC] mt-1 leading-5">
-                          100% local ownership on this device — no accounts, no cloud lock-in.
-                          {storageMb != null && (
-                            <>
-                              {' '}
-                              Usage: <span className="font-num text-[#F0F2F4]">{storageMb} MB</span>
-                            </>
-                          )}
-                          {lastExportedAt ? (
-                            <>
-                              {' '}
-                              · Last backup:{' '}
-                              <span className="font-num text-[#F0F2F4]">
-                                {timeAgo(lastExportedAt)}
-                              </span>
-                            </>
-                          ) : (
-                            <> · No backup exported yet</>
-                          )}
-                        </p>
-                      </div>
-                    </div>
-                  </section>
-
-                  <section
-                    id="settings-backup"
-                    className="scroll-mt-4 bg-[#1D2023] border border-white/[0.08] rounded-lg p-4 space-y-3"
-                  >
-                    <div>
-                      <h2 className="text-sm font-semibold text-[#F0F2F4]">
-                        Backup & Restore
-                      </h2>
-                      <p className="text-xs text-[#9CA3AC] mt-1 leading-5">
-                        Portable JSON (version 5, includes plugin settings and backward-compatible with v2–v4) or CSV spreadsheet export.
-                        When importing JSON, you can merge or replace everything cleanly.
-                      </p>
-                    </div>
-                    <div className="flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        onClick={() => void handleExportJson()}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md text-xs font-semibold btn-primary cursor-pointer"
-                      >
-                        <Download className="w-3.5 h-3.5" />
-                        Export JSON
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleExportCsv()}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md text-xs font-medium bg-[#24282C] hover:bg-[#2C3036] text-[#F0F2F4] border border-white/[0.08] cursor-pointer"
-                      >
-                        <FileSpreadsheet className="w-3.5 h-3.5 text-[#9CA3AC]" />
-                        Export CSV
-                      </button>
-                      <input
-                        ref={importInputRef}
-                        type="file"
-                        accept=".json,application/json"
-                        onChange={(e) => void handleImportFile(e)}
-                        className="hidden"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => importInputRef.current?.click()}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md text-xs font-medium bg-[#24282C] hover:bg-[#2C3036] text-[#F0F2F4] border border-white/[0.08] cursor-pointer"
-                      >
-                        <Upload className="w-3.5 h-3.5 text-[#9CA3AC]" />
-                        Import JSON
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setBulkImportOpen(true)}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md text-xs font-medium bg-[#24282C] hover:bg-[#2C3036] text-[#F0F2F4] border border-white/[0.08] cursor-pointer"
-                      >
-                        <ListPlus className="w-3.5 h-3.5 text-[#9CA3AC]" />
-                        Bulk Import CSV / List
-                      </button>
-                    </div>
-                  </section>
-
-                  {/* Archive Maintenance & Audit */}
-                  <section
-                    id="settings-maintenance"
-                    className="scroll-mt-4 bg-[#1D2023] border border-white/[0.08] rounded-lg p-4 space-y-3"
-                  >
-                    <div>
-                      <h2 className="text-sm font-semibold text-[#F0F2F4]">
-                        Archive Maintenance
-                      </h2>
-                      <p className="text-xs text-[#9CA3AC] mt-1 leading-5">
-                        Spot incomplete catalog records or duplicate titles. Click any item to inspect those games in the library.
-                      </p>
-                    </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-                      {(
-                        [
-                          {
-                            label: 'Missing Cover',
-                            count: archiveAudit.missingCover,
-                            filter: 'missing-cover',
-                          },
-                          {
-                            label: 'Missing Year',
-                            count: archiveAudit.missingYear,
-                            filter: 'missing-year',
-                          },
-                          {
-                            label: 'Missing Dev',
-                            count: archiveAudit.missingDev,
-                            filter: 'missing-dev',
-                          },
-                          {
-                            label: 'Missing Price',
-                            count: archiveAudit.missingPrice,
-                            filter: 'missing-price',
-                          },
-                          {
-                            label: 'Unverified Backup',
-                            count: archiveAudit.unverified,
-                            filter: 'unverified',
-                          },
-                        ] as const
-                      ).map((item) => (
-                        <button
-                          key={item.filter}
-                          type="button"
-                          onClick={() => {
-                            setStatusFilter('all');
-                            setPlatformFilter('all');
-                            setFormatFilter('all');
-                            setTagFilter('all');
-                            setSearchQuery('');
-                            setArchiveCheckFilter(item.filter);
-                            setShowFilters(true);
-                            navigate('library');
-                          }}
-                          className="text-left p-2.5 rounded-md hover:bg-[#24282C] transition-colors cursor-pointer"
-                        >
-                          <div
-                            className={`text-lg font-semibold font-num ${
-                              item.count > 0 ? 'text-[#F0F2F4]' : 'text-[#6E7681]'
-                            }`}
+                      <div className="relative flex-1 min-w-0">
+                        <Search className="w-3.5 h-3.5 text-[#6E7681] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          type="text"
+                          value={settingsSearch}
+                          onChange={(e) => setSettingsSearch(e.target.value)}
+                          placeholder="Search settings..."
+                          className="w-full bg-[#121416] border border-white/[0.1] rounded pl-8 pr-7 py-1 text-xs text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#5B9BF0]"
+                        />
+                        {settingsSearch && (
+                          <button
+                            type="button"
+                            onClick={() => setSettingsSearch('')}
+                            aria-label="Clear settings search"
+                            className="absolute right-2 top-1/2 -translate-y-1/2 text-[#6E7681] hover:text-[#F0F2F4] cursor-pointer"
                           >
-                            {formatNumber(item.count)}
-                          </div>
-                          <div className="text-[11px] text-[#9CA3AC] mt-0.5 leading-4">
-                            {item.label}
-                          </div>
-                        </button>
-                      ))}
+                            <X className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
                     </div>
 
-                    {archiveAudit.duplicates.length > 0 ? (
-                      <div className="pt-2 border-t border-white/[0.06] space-y-2">
-                        <div className="flex items-center gap-1.5 text-xs font-medium text-[#E3B864]">
-                          <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                          <span>
-                            {archiveAudit.duplicates.length} potential duplicate{' '}
-                            {archiveAudit.duplicates.length === 1 ? 'title' : 'titles'} detected
-                          </span>
-                        </div>
-                        <div className="space-y-1.5">
-                          {archiveAudit.duplicates.map((group) => (
-                            <div
-                              key={group[0].id}
-                              className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-md bg-[#16181A] border border-white/[0.06] text-xs"
+                    {/* Two-column VS Code Layout */}
+                    <div className="flex flex-col sm:flex-row gap-4 items-start">
+                      <nav
+                        aria-label="Settings categories"
+                        className="w-full sm:w-[144px] shrink-0 flex sm:flex-col gap-0.5 overflow-x-auto sm:overflow-visible border-b sm:border-b-0 border-white/[0.08] pb-1.5 sm:pb-0"
+                      >
+                        {categories.map((cat) => {
+                          const active = !isSearching && settingsCategory === cat.id;
+                          return (
+                            <button
+                              key={cat.id}
+                              type="button"
+                              onClick={() => {
+                                setSettingsSearch('');
+                                setSettingsCategory(cat.id);
+                              }}
+                              className={`relative text-left px-2.5 py-1.5 text-xs rounded-sm whitespace-nowrap transition-colors cursor-pointer ${
+                                active
+                                  ? 'text-[#F0F2F4] bg-[#1D2023] font-medium'
+                                  : 'text-[#9CA3AC] hover:text-[#F0F2F4] hover:bg-[#1D2023]/50'
+                              }`}
                             >
-                              <span className="text-[#F0F2F4] font-medium">
-                                {group[0].title}{' '}
-                                <span className="text-[#6E7681] font-num">
-                                  ({group.length} copies)
+                              {active && (
+                                <span className="hidden sm:block absolute left-0 top-1 bottom-1 w-[2px] bg-[#5B9BF0]" />
+                              )}
+                              {cat.label}
+                            </button>
+                          );
+                        })}
+                      </nav>
+
+                      <div className="flex-1 min-w-0 w-full divide-y divide-white/[0.06] border-t sm:border-t-0 border-white/[0.06]">
+                        {!anyVisible && (
+                          <div className="py-10 text-center text-xs text-[#6E7681]">
+                            No settings match &ldquo;{settingsSearch}&rdquo;.
+                          </div>
+                        )}
+
+                        {/* Display: Grid Density */}
+                        {showDisplayGrid && (
+                          <div className="py-2.5 flex flex-wrap items-center justify-between gap-3">
+                            <div className="min-w-0 flex-1 space-y-0.5">
+                              <div className="text-[13px] font-medium text-[#F0F2F4]">
+                                <span className="text-[#6E7681] font-normal">Display: </span>
+                                Poster Grid Size
+                              </div>
+                              <p className="text-[11px] text-[#9CA3AC] leading-4">
+                                Card density in Library, Favorites, and Backlog.
+                              </p>
+                            </div>
+                            <div className="inline-flex items-center bg-[#121416] border border-white/[0.1] rounded p-0.5 shrink-0">
+                              {LIBRARY_SIZE_ORDER.map((sz) => (
+                                <button
+                                  key={sz}
+                                  type="button"
+                                  onClick={() => setLibrarySize(sz)}
+                                  className={`px-2.5 py-1 rounded-sm text-[11px] font-medium transition-colors cursor-pointer ${
+                                    librarySize === sz
+                                      ? 'bg-[#2C3036] text-[#F0F2F4]'
+                                      : 'text-[#9CA3AC] hover:text-[#F0F2F4]'
+                                  }`}
+                                >
+                                  {LIBRARY_SIZE_LABELS[sz]}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Display: Storage Info */}
+                        {showDisplayStorage && (
+                          <div className="py-2.5 flex flex-wrap items-center justify-between gap-3">
+                            <div className="min-w-0 flex-1 space-y-0.5">
+                              <div className="text-[13px] font-medium text-[#F0F2F4] flex items-center gap-1.5">
+                                <HardDrive className="w-3.5 h-3.5 text-[#9CA3AC]" />
+                                <span>
+                                  <span className="text-[#6E7681] font-normal">Display: </span>
+                                  Local Archive Storage
                                 </span>
-                              </span>
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                {group.map((g, idx) => (
-                                  <button
-                                    key={g.id}
-                                    type="button"
-                                    onClick={() => navigate('game', { gameId: g.id })}
-                                    className="px-2 py-0.5 rounded bg-[#24282C] hover:bg-[#2C3036] text-[11px] text-[#D1D5DB] cursor-pointer"
-                                  >
-                                    #{idx + 1}
-                                    {g.platforms[0] ? ` · ${g.platforms[0]}` : ''}
-                                  </button>
-                                ))}
+                              </div>
+                              <p className="text-[11px] text-[#9CA3AC] leading-4">
+                                Stored offline in IndexedDB — no accounts or cloud lock-in.
+                              </p>
+                            </div>
+                            <div className="text-[11px] font-num text-[#D1D5DB] text-right shrink-0 space-y-0.5">
+                              <div>{storageMb != null ? `${storageMb} MB used` : 'Local'}</div>
+                              <div className="text-[10px] text-[#6E7681]">
+                                {lastExportedAt ? `Backup ${timeAgo(lastExportedAt)}` : 'No backup yet'}
                               </div>
                             </div>
-                          ))}
-                        </div>
-                      </div>
-                    ) : (
-                      <p className="text-xs text-[#6E7681] pt-1">
-                        No duplicate game titles detected.
-                      </p>
-                    )}
-                  </section>
+                          </div>
+                        )}
 
-                  {/* Optional Plugins Hub */}
-                  <section
-                    id="settings-plugins"
-                    className="scroll-mt-4 bg-[#1D2023] border border-white/[0.08] rounded-lg overflow-hidden"
-                  >
-                    <div className="px-5 py-4 border-b border-white/[0.08] flex items-center justify-between gap-3">
-                      <div className="flex items-start gap-2.5">
-                        <Puzzle className="w-4 h-4 text-[#9CA3AC] mt-0.5 shrink-0" />
-                        <div>
-                          <h2 className="text-sm font-semibold text-[#F0F2F4]">Plugins</h2>
-                          <p className="text-xs text-[#9CA3AC] mt-0.5 leading-5">
-                            Keep the core archive purely offline and manual. Enable only the optional modules you want.
-                          </p>
-                        </div>
-                      </div>
-                    </div>
-                    <div className="divide-y divide-white/[0.06]">
-                      {PLUGIN_DEFINITIONS.map((plugin) => {
-                        const enabled = plugins[plugin.id];
-                        return (
-                          <div
-                            key={plugin.id}
-                            className="p-5 flex items-start justify-between gap-4"
-                          >
-                            <div className="min-w-0 space-y-1">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <h3 className="text-sm font-medium text-[#F0F2F4]">
-                                  {plugin.name}
-                                </h3>
-                                <span className="text-[11px] text-[#6E7681]">
-                                  {plugin.detail}
+                        {/* Backup: Export */}
+                        {showBackupExport && (
+                          <div className="py-2.5 flex flex-wrap items-center justify-between gap-3">
+                            <div className="min-w-0 flex-1 space-y-0.5">
+                              <div className="text-[13px] font-medium text-[#F0F2F4]">
+                                <span className="text-[#6E7681] font-normal">Backup: </span>
+                                Export Archive
+                              </div>
+                              <p className="text-[11px] text-[#9CA3AC] leading-4">
+                                Save portable JSON (v5, includes plugin settings) or CSV spreadsheet.
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => void handleExportJson()}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-[11px] font-semibold btn-primary cursor-pointer"
+                              >
+                                <Download className="w-3 h-3" />
+                                JSON
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleExportCsv()}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-[11px] font-medium bg-[#1D2023] hover:bg-[#2C3036] text-[#F0F2F4] border border-white/[0.1] cursor-pointer"
+                              >
+                                <FileSpreadsheet className="w-3 h-3 text-[#9CA3AC]" />
+                                CSV
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Backup: Import */}
+                        {showBackupImport && (
+                          <div className="py-2.5 flex flex-wrap items-center justify-between gap-3">
+                            <div className="min-w-0 flex-1 space-y-0.5">
+                              <div className="text-[13px] font-medium text-[#F0F2F4]">
+                                <span className="text-[#6E7681] font-normal">Backup: </span>
+                                Import &amp; Restore
+                              </div>
+                              <p className="text-[11px] text-[#9CA3AC] leading-4">
+                                Restore JSON backups (v2–v5) with merge/replace, or bulk-import titles.
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <input
+                                ref={importInputRef}
+                                type="file"
+                                accept=".json,application/json"
+                                onChange={(e) => void handleImportFile(e)}
+                                className="hidden"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => importInputRef.current?.click()}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-[11px] font-medium bg-[#1D2023] hover:bg-[#2C3036] text-[#F0F2F4] border border-white/[0.1] cursor-pointer"
+                              >
+                                <Upload className="w-3 h-3 text-[#9CA3AC]" />
+                                Import JSON
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setBulkImportOpen(true)}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-[11px] font-medium bg-[#1D2023] hover:bg-[#2C3036] text-[#F0F2F4] border border-white/[0.1] cursor-pointer"
+                              >
+                                <ListPlus className="w-3 h-3 text-[#9CA3AC]" />
+                                Bulk CSV
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Maintenance: Audit */}
+                        {showMaintAudit && (
+                          <div className="py-2.5 space-y-2">
+                            <div className="space-y-0.5">
+                              <div className="text-[13px] font-medium text-[#F0F2F4]">
+                                <span className="text-[#6E7681] font-normal">Maintenance: </span>
+                                Catalog Audit
+                              </div>
+                              <p className="text-[11px] text-[#9CA3AC] leading-4">
+                                Click any counter to open those titles in Library.
+                              </p>
+                            </div>
+                            <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
+                              {(
+                                [
+                                  { label: 'No Cover', count: archiveAudit.missingCover, filter: 'missing-cover' },
+                                  { label: 'No Year', count: archiveAudit.missingYear, filter: 'missing-year' },
+                                  { label: 'No Dev', count: archiveAudit.missingDev, filter: 'missing-dev' },
+                                  { label: 'No Price', count: archiveAudit.missingPrice, filter: 'missing-price' },
+                                  { label: 'Unverified', count: archiveAudit.unverified, filter: 'unverified' },
+                                ] as const
+                              ).map((item) => (
+                                <button
+                                  key={item.filter}
+                                  type="button"
+                                  onClick={() => {
+                                    setStatusFilter('all');
+                                    setPlatformFilter('all');
+                                    setFormatFilter('all');
+                                    setTagFilter('all');
+                                    setSearchQuery('');
+                                    setArchiveCheckFilter(item.filter);
+                                    setShowFilters(true);
+                                    navigate('library');
+                                  }}
+                                  className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-[#1D2023] hover:bg-[#24282C] border border-white/[0.06] text-[11px] cursor-pointer transition-colors"
+                                >
+                                  <span className="text-[#9CA3AC] truncate">{item.label}</span>
+                                  <span
+                                    className={`font-num font-semibold ${
+                                      item.count > 0 ? 'text-[#F0F2F4]' : 'text-[#6E7681]'
+                                    }`}
+                                  >
+                                    {formatNumber(item.count)}
+                                  </span>
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Maintenance: Duplicates */}
+                        {showMaintDupes && (
+                          <div className="py-2.5 space-y-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="text-[13px] font-medium text-[#F0F2F4]">
+                                <span className="text-[#6E7681] font-normal">Maintenance: </span>
+                                Duplicate Titles
+                              </div>
+                              <span
+                                className={`text-[11px] font-num ${
+                                  archiveAudit.duplicates.length > 0
+                                    ? 'text-[#E3B864]'
+                                    : 'text-[#6E7681]'
+                                }`}
+                              >
+                                {archiveAudit.duplicates.length === 0
+                                  ? 'None'
+                                  : `${archiveAudit.duplicates.length} found`}
+                              </span>
+                            </div>
+                            {archiveAudit.duplicates.length > 0 && (
+                              <div className="space-y-1">
+                                {archiveAudit.duplicates.map((group) => (
+                                  <div
+                                    key={group[0].id}
+                                    className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-[#1D2023] border border-white/[0.06] text-xs"
+                                  >
+                                    <span className="text-[#F0F2F4]">
+                                      {group[0].title}{' '}
+                                      <span className="text-[#6E7681] font-num">({group.length})</span>
+                                    </span>
+                                    <div className="flex flex-wrap items-center gap-1">
+                                      {group.map((g, idx) => (
+                                        <button
+                                          key={g.id}
+                                          type="button"
+                                          onClick={() => navigate('game', { gameId: g.id })}
+                                          className="px-2 py-0.5 rounded bg-[#24282C] hover:bg-[#2C3036] text-[10px] text-[#D1D5DB] cursor-pointer"
+                                        >
+                                          #{idx + 1}
+                                          {g.platforms[0] ? ` · ${g.platforms[0]}` : ''}
+                                        </button>
+                                      ))}
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        {/* Plugins toggles */}
+                        {visiblePlugins.map((plugin) => {
+                          const enabled = plugins[plugin.id];
+                          return (
+                            <div
+                              key={plugin.id}
+                              className="py-2.5 flex items-center justify-between gap-4"
+                            >
+                              <div className="min-w-0 flex-1 space-y-0.5">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <Puzzle className="w-3.5 h-3.5 text-[#9CA3AC] shrink-0" />
+                                  <span className="text-[13px] font-medium text-[#F0F2F4]">
+                                    <span className="text-[#6E7681] font-normal">Plugins: </span>
+                                    {plugin.name}
+                                  </span>
+                                  <span className="text-[10px] text-[#6E7681]">{plugin.detail}</span>
+                                </div>
+                                <p className="text-[11px] text-[#9CA3AC] leading-4">
+                                  {plugin.description}
+                                </p>
+                              </div>
+                              <button
+                                type="button"
+                                role="switch"
+                                aria-checked={enabled}
+                                aria-label={plugin.name}
+                                onClick={() => handleTogglePlugin(plugin.id)}
+                                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
+                                  enabled
+                                    ? 'bg-[#5B9BF0] border-[#5B9BF0]'
+                                    : 'bg-[#121416] border-white/[0.16]'
+                                }`}
+                              >
+                                <span
+                                  className={`inline-block h-3.5 w-3.5 rounded-full bg-[#F0F2F4] transition-transform ${
+                                    enabled ? 'translate-x-[18px]' : 'translate-x-[2px]'
+                                  }`}
+                                />
+                              </button>
+                            </div>
+                          );
+                        })}
+
+                        {showMetaAuto && (
+                          <div className="py-2.5 flex items-center justify-between gap-4 opacity-65">
+                            <div className="min-w-0 flex-1 space-y-0.5">
+                              <div className="text-[13px] font-medium text-[#D1D5DB] flex items-center gap-1.5">
+                                <RefreshCw className="w-3.5 h-3.5 text-[#6E7681] shrink-0" />
+                                <span>
+                                  <span className="text-[#6E7681] font-normal">Plugins: </span>
+                                  Metadata Automation
                                 </span>
                               </div>
-                              <p className="text-xs text-[#9CA3AC] leading-5">
-                                {plugin.description}
+                              <p className="text-[11px] text-[#6E7681] leading-4">
+                                Background sync stays disabled for 100% manual offline control.
+                              </p>
+                            </div>
+                            <span className="text-[10px] text-[#6E7681] shrink-0">Disabled</span>
+                          </div>
+                        )}
+
+                        {showFreeApis && (
+                          <div className="py-2.5 space-y-2.5">
+                            <div className="flex items-center justify-between gap-3">
+                              <div className="min-w-0 flex-1 space-y-0.5">
+                                <div className="text-[13px] font-medium text-[#F0F2F4] flex items-center gap-1.5">
+                                  <Globe className="w-3.5 h-3.5 text-[#9CA3AC] shrink-0" />
+                                  <span>
+                                    <span className="text-[#6E7681] font-normal">Plugins: </span>
+                                    Free Game APIs
+                                  </span>
+                                </div>
+                                <p className="text-[11px] text-[#9CA3AC] leading-4">
+                                  <span className="font-num">{FREE_GAME_APIS.length}</span> sources (
+                                  <span className="font-num">
+                                    {FREE_GAME_APIS.filter((a) => a.authType === 'no-key').length}
+                                  </span>{' '}
+                                  no-key,{' '}
+                                  <span className="font-num">
+                                    {FREE_GAME_APIS.filter((a) => a.authType === 'free-key').length}
+                                  </span>{' '}
+                                  free-key). Manual lookup only.
+                                </p>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => setFreeApisExpanded((prev) => !prev)}
+                                className="px-2.5 py-1 rounded text-[11px] font-medium bg-[#1D2023] hover:bg-[#2C3036] text-[#F0F2F4] border border-white/[0.1] shrink-0 cursor-pointer"
+                              >
+                                {freeApisExpanded ? 'Hide' : 'Browse'}
+                              </button>
+                            </div>
+
+                            {freeApisExpanded && (
+                              <div className="space-y-2">
+                                <div className="flex items-center gap-0.5 bg-[#121416] border border-white/[0.08] rounded p-0.5 w-fit">
+                                  {(
+                                    [
+                                      { id: 'all', label: `All (${FREE_GAME_APIS.length})` },
+                                      {
+                                        id: 'no-key',
+                                        label: `No Key (${FREE_GAME_APIS.filter((a) => a.authType === 'no-key').length})`,
+                                      },
+                                      {
+                                        id: 'free-key',
+                                        label: `Free Key (${FREE_GAME_APIS.filter((a) => a.authType === 'free-key').length})`,
+                                      },
+                                    ] as const
+                                  ).map((tab) => (
+                                    <button
+                                      key={tab.id}
+                                      type="button"
+                                      onClick={() => setApiAuthFilter(tab.id)}
+                                      className={`px-2 py-0.5 rounded-sm text-[10px] font-medium cursor-pointer ${
+                                        apiAuthFilter === tab.id
+                                          ? 'bg-[#2C3036] text-[#F0F2F4]'
+                                          : 'text-[#6E7681] hover:text-[#9CA3AC]'
+                                      }`}
+                                    >
+                                      {tab.label}
+                                    </button>
+                                  ))}
+                                </div>
+
+                                <div className="divide-y divide-white/[0.06] border border-white/[0.08] rounded bg-[#121416]">
+                                  {filteredFreeApis.map((api) => (
+                                    <div
+                                      key={api.id}
+                                      className="px-3 py-2 flex flex-col sm:flex-row sm:items-start justify-between gap-2"
+                                    >
+                                      <div className="min-w-0 flex-1 space-y-0.5">
+                                        <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                                          <span className="font-semibold text-[#F0F2F4]">
+                                            {api.name}
+                                          </span>
+                                          <span className="text-[#6E7681]">{api.category}</span>
+                                          <span
+                                            className={
+                                              api.authType === 'no-key'
+                                                ? 'text-[#7AC491]'
+                                                : 'text-[#E3B864]'
+                                            }
+                                          >
+                                            {api.authType === 'no-key' ? 'No key' : 'Free key'}
+                                          </span>
+                                        </div>
+                                        <p className="text-[11px] text-[#9CA3AC]">{api.bestFor}</p>
+                                        <div className="font-num text-[10px] text-[#6E7681] break-all">
+                                          {api.endpointPreview}
+                                        </div>
+                                      </div>
+                                      <div className="flex items-center gap-1 shrink-0">
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            if (navigator.clipboard) {
+                                              void navigator.clipboard.writeText(api.endpointPreview);
+                                              showToast(`Copied ${api.name} endpoint.`);
+                                            }
+                                          }}
+                                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] bg-[#1D2023] hover:bg-[#2C3036] text-[#D1D5DB] border border-white/[0.06] cursor-pointer"
+                                        >
+                                          <Copy className="w-2.5 h-2.5" />
+                                          Copy
+                                        </button>
+                                        <a
+                                          href={api.docsUrl}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] bg-[#1D2023] hover:bg-[#2C3036] text-[#D1D5DB] border border-white/[0.06]"
+                                        >
+                                          Docs
+                                          <ExternalLink className="w-2.5 h-2.5" />
+                                        </a>
+                                      </div>
+                                    </div>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        {/* System rows */}
+                        {showSysShortcuts && (
+                          <div className="py-2.5 flex items-center justify-between gap-3">
+                            <div className="min-w-0 flex-1 space-y-0.5">
+                              <div className="text-[13px] font-medium text-[#F0F2F4] flex items-center gap-1.5">
+                                <Keyboard className="w-3.5 h-3.5 text-[#9CA3AC]" />
+                                <span>
+                                  <span className="text-[#6E7681] font-normal">System: </span>
+                                  Keyboard Shortcuts
+                                </span>
+                              </div>
+                              <p className="text-[11px] text-[#9CA3AC] leading-4">
+                                Press <span className="font-num text-[#F0F2F4]">?</span> anytime to view Windows/desktop shortcuts.
                               </p>
                             </div>
                             <button
                               type="button"
-                              role="switch"
-                              aria-checked={enabled}
-                              onClick={() => handleTogglePlugin(plugin.id)}
-                              className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
-                                enabled
-                                  ? 'bg-[#5B9BF0] border-[#5B9BF0]'
-                                  : 'bg-[#16181A] border-white/[0.14]'
-                              }`}
+                              onClick={() => setShortcutsOpen(true)}
+                              className="px-2.5 py-1 rounded text-[11px] font-medium bg-[#1D2023] hover:bg-[#2C3036] text-[#F0F2F4] border border-white/[0.1] shrink-0 cursor-pointer"
                             >
-                              <span
-                                className={`inline-block h-4 w-4 rounded-full bg-[#F0F2F4] transition-transform ${
-                                  enabled ? 'translate-x-6' : 'translate-x-1'
-                                }`}
-                              />
+                              View
                             </button>
                           </div>
-                        );
-                      })}
-                      <div className="p-5 flex items-center justify-between gap-4 bg-[#191C1F] opacity-70">
-                        <div className="flex items-start gap-2.5 min-w-0">
-                          <RefreshCw className="w-4 h-4 text-[#6E7681] mt-0.5 shrink-0" />
-                          <div>
-                            <h3 className="text-sm font-medium text-[#D1D5DB]">
-                              Metadata Automation
-                            </h3>
-                            <p className="text-xs text-[#6E7681] mt-0.5 leading-5">
-                              Background auto-sync and scheduled imports remain disabled to preserve 100% manual offline control.
-                            </p>
-                          </div>
-                        </div>
-                        <span className="text-[11px] text-[#6E7681] shrink-0">Disabled</span>
-                      </div>
-                    </div>
-                  </section>
+                        )}
 
-                  {/* Free Game Metadata APIs Directory (only shown when Metadata APIs plugin is enabled) */}
-                  {plugins.metadataApis && (
-                  <section className="bg-[#1D2023] border border-white/[0.08] rounded-lg p-4 space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div className="flex items-start gap-2.5 min-w-0">
-                        <Globe className="w-4 h-4 text-[#9CA3AC] mt-0.5 shrink-0" />
-                        <div>
-                          <h2 className="text-sm font-semibold text-[#F0F2F4]">
-                            Free Game APIs
-                          </h2>
-                          <p className="text-xs text-[#9CA3AC] mt-0.5 leading-5">
-                            <span className="font-num">{FREE_GAME_APIS.length}</span> free sources (
-                            <span className="font-num">
-                              {FREE_GAME_APIS.filter((a) => a.authType === 'no-key').length}
-                            </span>{' '}
-                            no-key,{' '}
-                            <span className="font-num">
-                              {FREE_GAME_APIS.filter((a) => a.authType === 'free-key').length}
-                            </span>{' '}
-                            free-key). Manual lookup only — no keys stored in browser.
-                          </p>
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setFreeApisExpanded((prev) => !prev)}
-                        className="px-3 py-1.5 rounded-md text-xs font-medium bg-[#24282C] hover:bg-[#2C3036] text-[#F0F2F4] border border-white/[0.08] shrink-0 cursor-pointer"
-                      >
-                        {freeApisExpanded ? 'Hide APIs' : 'Browse APIs'}
-                      </button>
-                    </div>
-
-                    {freeApisExpanded && (
-                      <>
-                        <div className="flex items-center gap-1 bg-[#16181A] border border-white/[0.08] rounded-md p-0.5 w-fit">
-                          {(
-                            [
-                              { id: 'all', label: `All (${FREE_GAME_APIS.length})` },
-                              {
-                                id: 'no-key',
-                                label: `No Key (${FREE_GAME_APIS.filter((a) => a.authType === 'no-key').length})`,
-                              },
-                              {
-                                id: 'free-key',
-                                label: `Free Key (${FREE_GAME_APIS.filter((a) => a.authType === 'free-key').length})`,
-                              },
-                            ] as const
-                          ).map((tab) => (
-                            <button
-                              key={tab.id}
-                              type="button"
-                              onClick={() => setApiAuthFilter(tab.id)}
-                              className={`px-2.5 py-1 rounded text-[11px] font-medium transition-colors cursor-pointer ${
-                                apiAuthFilter === tab.id
-                                  ? 'bg-[#2C3036] text-[#F0F2F4]'
-                                  : 'text-[#6E7681] hover:text-[#9CA3AC]'
-                              }`}
-                            >
-                              {tab.label}
-                            </button>
-                          ))}
-                        </div>
-
-                        <div className="divide-y divide-white/[0.06] border border-white/[0.08] rounded-md bg-[#16181A]">
-                          {filteredFreeApis.map((api) => (
-                            <div
-                              key={api.id}
-                              className="p-3.5 flex flex-col sm:flex-row sm:items-start justify-between gap-3"
-                            >
-                              <div className="min-w-0 flex-1 space-y-1">
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <span className="text-xs font-semibold text-[#F0F2F4]">
-                                    {api.name}
-                                  </span>
-                                  <span className="text-[11px] text-[#6E7681]">
-                                    {api.category}
-                                  </span>
-                                  <span
-                                    className={`text-[11px] ${
-                                      api.authType === 'no-key'
-                                        ? 'text-[#7AC491]'
-                                        : 'text-[#E3B864]'
-                                    }`}
-                                  >
-                                    {api.authType === 'no-key'
-                                      ? 'No API key'
-                                      : 'Free key (server env)'}
-                                  </span>
-                                </div>
-                                <p className="text-xs text-[#9CA3AC] leading-5">
-                                  {api.bestFor}
-                                </p>
-                                <div className="font-num text-[11px] text-[#6E7681] break-all">
-                                  {api.endpointPreview}
-                                </div>
-                                <p className="text-[11px] text-[#6E7681] leading-4">
-                                  {api.notes}
-                                  {api.envHint ? ` Env: ${api.envHint}` : ''}
-                                </p>
+                        {showSysSample && (
+                          <div className="py-2.5 flex items-center justify-between gap-3">
+                            <div className="min-w-0 flex-1 space-y-0.5">
+                              <div className="text-[13px] font-medium text-[#F0F2F4]">
+                                <span className="text-[#6E7681] font-normal">System: </span>
+                                Sample Data
                               </div>
-                              <div className="flex items-center gap-1.5 shrink-0">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    if (navigator.clipboard) {
-                                      void navigator.clipboard.writeText(api.endpointPreview);
-                                      showToast(`Copied ${api.name} endpoint.`);
-                                    }
-                                  }}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-[11px] bg-[#24282C] hover:bg-[#2C3036] text-[#D1D5DB] border border-white/[0.06] cursor-pointer"
-                                >
-                                  <Copy className="w-3 h-3" />
-                                  Copy
-                                </button>
-                                <a
-                                  href={api.docsUrl}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-[11px] bg-[#24282C] hover:bg-[#2C3036] text-[#D1D5DB] border border-white/[0.06]"
-                                >
-                                  Docs
-                                  <ExternalLink className="w-3 h-3" />
-                                </a>
-                              </div>
+                              <p className="text-[11px] text-[#9CA3AC] leading-4">
+                                Replace current archive with 10 sample games, 2 franchises, and 2 lists.
+                              </p>
                             </div>
-                          ))}
-                        </div>
-                      </>
-                    )}
-                  </section>
-                  )}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setConfirmState({
+                                  title: 'Load Sample Archive',
+                                  description:
+                                    'This will replace your current archive with sample entries. Continue?',
+                                  confirmLabel: 'Load Sample',
+                                  onConfirm: async () => {
+                                    await handleLoadSample();
+                                    setConfirmState(null);
+                                  },
+                                })
+                              }
+                              className="px-2.5 py-1 rounded text-[11px] font-medium bg-[#1D2023] hover:bg-[#2C3036] text-[#F0F2F4] border border-white/[0.1] shrink-0 cursor-pointer"
+                            >
+                              Load
+                            </button>
+                          </div>
+                        )}
 
-                  <section className="bg-[#1D2023] border border-white/[0.08] rounded-lg p-4 flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex items-start gap-3">
-                      <Keyboard className="w-4 h-4 text-[#9CA3AC] mt-0.5 shrink-0" />
-                      <div>
-                        <h2 className="text-sm font-semibold text-[#F0F2F4]">
-                          Keyboard Shortcuts
-                        </h2>
-                        <p className="text-xs text-[#9CA3AC] mt-0.5">
-                          Press <span className="font-num text-[#F0F2F4]">?</span> anytime to view quick archive navigation keys.
-                        </p>
+                        {showSysClear && (
+                          <div className="py-2.5 flex items-center justify-between gap-3">
+                            <div className="min-w-0 flex-1 space-y-0.5">
+                              <div className="text-[13px] font-medium text-[#E89B9B]">
+                                <span className="text-[#6E7681] font-normal">System: </span>
+                                Clear Archive
+                              </div>
+                              <p className="text-[11px] text-[#9CA3AC] leading-4">
+                                Permanently delete all local games, sessions, franchises, and lists.
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={requestClearAll}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-medium bg-[#D96B6B]/15 hover:bg-[#D96B6B]/25 text-[#E89B9B] shrink-0 cursor-pointer"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              Clear
+                            </button>
+                          </div>
+                        )}
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => setShortcutsOpen(true)}
-                      className="px-4 py-2 rounded-md text-xs font-medium bg-[#24282C] hover:bg-[#2C3036] text-[#F0F2F4] border border-white/[0.08] cursor-pointer"
-                    >
-                      View Shortcuts
-                    </button>
-                  </section>
-
-                  <section className="bg-[#1D2023] border border-white/[0.08] rounded-lg p-4 flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                      <h2 className="text-sm font-semibold text-[#F0F2F4]">Sample Data</h2>
-                      <p className="text-xs text-[#9CA3AC] mt-0.5">
-                        Replace current data with 10 sample games, 2 franchises, and 2 custom lists.
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setConfirmState({
-                          title: 'Load Sample Archive',
-                          description:
-                            'This will replace your current archive with sample entries. Continue?',
-                          confirmLabel: 'Load Sample',
-                          onConfirm: async () => {
-                            await handleLoadSample();
-                            setConfirmState(null);
-                          },
-                        })
-                      }
-                      className="px-4 py-2 rounded-md text-xs font-medium bg-[#24282C] hover:bg-[#2C3036] text-[#F0F2F4] border border-white/[0.08] cursor-pointer"
-                    >
-                      Load Sample
-                    </button>
-                  </section>
-
-                  <section className="bg-[#1D2023] border border-[#D96B6B]/25 rounded-lg p-4 flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                      <h2 className="text-sm font-semibold text-[#E89B9B]">Clear Archive</h2>
-                      <p className="text-xs text-[#9CA3AC] mt-0.5">
-                        Permanently remove all local games, sessions, franchises, and lists.
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={requestClearAll}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md text-xs font-medium bg-[#D96B6B]/15 hover:bg-[#D96B6B]/25 text-[#E89B9B] cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      Clear All Data
-                    </button>
-                  </section>
-                </div>
-              )}
+                  </div>
+                );
+              })()}
 
               {/* GAME DETAIL */}
               {route === 'game' &&
@@ -5149,14 +5226,12 @@ function SidebarItem({
   icon: Icon,
   label,
   active,
-  collapsed,
   badge,
   onClick,
 }: {
   icon: typeof Home;
   label: string;
   active: boolean;
-  collapsed: boolean;
   badge?: string;
   onClick: () => void;
 }) {
@@ -5164,25 +5239,20 @@ function SidebarItem({
     <button
       type="button"
       onClick={onClick}
-      title={collapsed ? label : undefined}
-      className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-xs font-medium border transition-colors cursor-pointer ${
-        collapsed ? 'justify-center' : ''
-      } ${
+      title={label}
+      aria-label={label}
+      className={`w-full flex items-center md:justify-center gap-2 px-2.5 md:px-0 py-1.5 md:py-2 rounded-md text-xs font-medium border transition-colors cursor-pointer ${
         active
           ? 'bg-[#1D2023] border-white/[0.08] text-[#F0F2F4]'
           : 'border-transparent text-[#9CA3AC] hover:text-[#F0F2F4] hover:bg-[#1D2023]/60'
       }`}
     >
       <Icon className="w-4 h-4 shrink-0" />
-      {!collapsed && (
-        <>
-          <span className="flex-1 text-left truncate">{label}</span>
-          {badge && (
-            <span className="text-[11px] font-num text-[#6E7681] shrink-0">
-              {badge}
-            </span>
-          )}
-        </>
+      <span className="md:hidden flex-1 text-left truncate">{label}</span>
+      {badge && (
+        <span className="md:hidden text-[11px] font-num text-[#6E7681] shrink-0">
+          {badge}
+        </span>
       )}
     </button>
   );
