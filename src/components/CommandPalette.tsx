@@ -46,6 +46,7 @@ export function CommandPalette({
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -53,6 +54,11 @@ export function CommandPalette({
     setSelected(0);
     window.setTimeout(() => inputRef.current?.focus(), 30);
   }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    itemRefs.current[selected]?.scrollIntoView({ block: 'nearest' });
+  }, [isOpen, selected]);
 
   const items = useMemo<CommandItem[]>(() => {
     const q = query.trim().toLowerCase();
@@ -146,12 +152,15 @@ export function CommandPalette({
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Command palette"
       className="fixed inset-0 z-[70] flex items-start justify-center pt-[14vh] bg-black/65 backdrop-blur-sm p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-[540px] bg-[#1D2023] border border-white/[0.1] rounded-lg shadow-2xl overflow-hidden animate-modal-in">
+      <div className="w-full max-w-[520px] bg-[#1D2023] border border-white/[0.1] rounded-lg shadow-2xl overflow-hidden animate-modal-in">
         <input
           ref={inputRef}
           type="text"
@@ -172,23 +181,28 @@ export function CommandPalette({
               onClose();
             }
           }}
-          placeholder="Search titles, developers, tags, franchises, lists..."
-          className="w-full bg-transparent px-4 py-3.5 text-sm text-[#F0F2F4] placeholder-[#6E7681] border-b border-white/[0.08] focus:outline-none"
+          placeholder="Jump to game, page, franchise, list, or action..."
+          className="w-full bg-transparent px-4 py-3 text-xs sm:text-sm text-[#F0F2F4] placeholder-[#6E7681] border-b border-white/[0.08] focus:outline-none"
         />
-        <div className="max-h-[340px] overflow-y-auto p-1.5">
+        <div role="listbox" className="max-h-[320px] overflow-y-auto p-1.5">
           {items.length === 0 ? (
             <div className="py-6 text-center text-xs text-[#6E7681]">No matching results</div>
           ) : (
             items.map((item, idx) => (
               <button
                 key={`${item.type}-${item.label}-${idx}`}
+                ref={(el) => {
+                  itemRefs.current[idx] = el;
+                }}
                 type="button"
+                role="option"
+                aria-selected={idx === selected}
                 onClick={() => {
                   onClose();
                   item.run();
                 }}
                 onMouseEnter={() => setSelected(idx)}
-                className={`w-full flex items-center justify-between gap-3 px-3 py-2 rounded-md text-sm text-left transition-colors cursor-pointer ${
+                className={`w-full flex items-center justify-between gap-3 px-3 py-1.5 rounded-md text-xs sm:text-[13px] text-left transition-colors cursor-pointer ${
                   idx === selected
                     ? 'bg-[#2C3036] text-[#F0F2F4]'
                     : 'text-[#9CA3AC] hover:text-[#F0F2F4]'
@@ -204,6 +218,10 @@ export function CommandPalette({
               </button>
             ))
           )}
+        </div>
+        <div className="px-3.5 py-2 border-t border-white/[0.06] bg-[#191C1F] flex items-center justify-between text-[10px] text-[#6E7681]">
+          <span>↑↓ Navigate · Enter Open</span>
+          <span>Esc Close</span>
         </div>
       </div>
     </div>

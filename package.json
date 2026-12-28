@@ -1,7 +1,8 @@
 {
-  "name": "react-example",
+  "name": "game-archive",
+  "description": "Offline-first personal video game archive for cataloging titles, ownership, sessions, franchises, and collections.",
   "private": true,
-  "version": "0.0.0",
+  "version": "1.0.0",
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
