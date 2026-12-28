@@ -1,3 +1,7 @@
+/**
+ * @file src/components/ErrorBoundary.tsx
+ * Top-level React error boundary providing a clean recovery reload button without losing IndexedDB data.
+ */
 import React from 'react';
 import { AlertTriangle, RotateCcw } from 'lucide-react';
 

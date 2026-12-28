@@ -1,3 +1,8 @@
+/**
+ * @file src/hooks/usePWAInstall.ts
+ * Captures the browser `beforeinstallprompt` event for manual PWA installation.
+ * Note: standalone Install App buttons were removed from the main header/sidebar to reduce clutter.
+ */
 import { useEffect, useState } from 'react';
 
 interface BeforeInstallPromptEvent extends Event {

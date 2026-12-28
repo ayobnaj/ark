@@ -1,3 +1,15 @@
+/**
+ * @file server.ts
+ * Optional Express host + server-side metadata lookup proxy for Game Archive.
+ *
+ * Notes for developers & AI assistants:
+ * - No-key connectors (Steam/CheapShark, GOG, PCGamingWiki, FreeToGame, Wikidata) work directly
+ *   via `/api/metadata/search` only when manually requested by the user (opt-in plugin).
+ * - Key-based connectors (RAWG, IGDB, TheGamesDB, MobyGames, SteamGridDB) activate only if their
+ *   env vars exist on the server; never expose API keys to the client bundle.
+ * - In dev, `/@vite/client` is patched to disable HMR WebSocket retries since HMR is disabled.
+ * - Production builds serve `dist/` directly (`"start": "node server.ts"`).
+ */
 import 'dotenv/config';
 import express, { type Request, type Response } from 'express';
 import fs from 'node:fs';

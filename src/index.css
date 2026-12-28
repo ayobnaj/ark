@@ -1,3 +1,9 @@
+/**
+ * @file src/index.css
+ * Global design tokens, Tailwind v4 entry, Windows font fallbacks (`Segoe UI Variable Text`,
+ * `Cascadia Code`), native dark scrollbars, and `.font-num` tabular numeral helper.
+ * Keep the calm `#16181A` base palette and avoid neon glows or unnecessary animations.
+ */
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 

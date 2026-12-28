@@ -1,3 +1,12 @@
+/**
+ * @file src/types.ts
+ * Core TypeScript domain types for the local IndexedDB archive (`game-archive` v3).
+ *
+ * Notes for developers & AI assistants:
+ * - Keep new fields optional when extending records so existing IndexedDB entries and older JSON
+ *   backups remain compatible. Always mirror defaults inside `normalizeGame()` in `src/constants.ts`.
+ * - Dates stored in date-only inputs should use `localTodayIso()` (YYYY-MM-DD in local timezone).
+ */
 export type GameStatus =
   | 'playing'
   | 'completed'
@@ -104,8 +113,7 @@ export type GameDetailTab =
   | 'sessions'
   | 'dlcs'
   | 'diary'
-  | 'links'
-  | 'extras';
+  | 'links';
 
 export type LibraryView = 'grid' | 'list';
 export type LibrarySize = 'sm' | 'md' | 'lg';

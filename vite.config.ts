@@ -1,3 +1,14 @@
+/**
+ * @file vite.config.ts
+ * Vite 8 configuration with React, Tailwind CSS v4, offline-first PWA manifest (Windows
+ * `window-controls-overlay` enabled), manual vendor chunk splitting, and asset copy plugin.
+ *
+ * Notes for developers & AI assistants:
+ * - Use `import.meta.dirname` (not `__dirname`) for native ESM/Vite 8 compatibility.
+ * - Keep `esbuild` aligned with Vite 8 & tsx (`^0.28.0`) in `package.json` so GitHub Actions
+ *   `npm install` does not hit `ERESOLVE`.
+ * - Do NOT remove `copy-unbundled-src-assets` or the `DISABLE_HMR` server guard.
+ */
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import fs from 'fs';

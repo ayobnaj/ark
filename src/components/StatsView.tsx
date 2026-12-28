@@ -1,3 +1,9 @@
+/**
+ * @file src/components/StatsView.tsx
+ * Pure client-side derived analytics view (no network calls, no extra persistence).
+ * Computes totals, distributions, trends, and completion stats from in-memory archive arrays
+ * inside `useMemo`. Rendered inside the compact VS Code–style Statistics hub in `App.tsx`.
+ */
 import { useMemo } from 'react';
 import {
   formatCurrency,

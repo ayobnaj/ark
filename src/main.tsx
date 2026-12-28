@@ -1,3 +1,8 @@
+/**
+ * @file src/main.tsx
+ * Client entry point: registers the offline PWA service worker immediately and mounts `<App />`
+ * inside `<ErrorBoundary>`.
+ */
 import { createRoot } from 'react-dom/client';
 import { registerSW } from 'virtual:pwa-register';
 import App from './App.tsx';

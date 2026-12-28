@@ -1,3 +1,15 @@
+/**
+ * @file src/constants.ts
+ * Shared enums/options, formatters, URL sanitization, record normalization, sample seed archive,
+ * and the static read-only `FREE_GAME_APIS` reference directory.
+ *
+ * Key invariants for developers & AI assistants:
+ * - Use `localTodayIso()` (not `toISOString().slice(0, 10)`) for default date inputs so users in
+ *   non-UTC timezones do not see yesterday's/tomorrow's date.
+ * - `normalizeGame()` is the single migration point for older IndexedDB records and JSON imports.
+ * - `COVER_ASSETS` / `HERO_BANNER_SRC` use root-relative `/src/assets/images/...` paths copied into
+ *   `dist/` by the custom Vite plugin in `vite.config.ts`.
+ */
 import {
   CompletionType,
   CustomListRecord,

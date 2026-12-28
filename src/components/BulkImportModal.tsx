@@ -1,3 +1,7 @@
+/**
+ * @file src/components/BulkImportModal.tsx
+ * Offline bulk game importer (CSV/plain-text lines) with duplicate detection via `existingTitles`.
+ */
 import React, { useMemo, useRef, useState } from 'react';
 import { FileSpreadsheet, ListPlus, Upload, X } from 'lucide-react';
 import { COMMON_PLATFORMS, STATUS_META, STATUS_ORDER, uid } from '../constants';

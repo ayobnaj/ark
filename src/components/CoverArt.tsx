@@ -1,3 +1,8 @@
+/**
+ * @file src/components/CoverArt.tsx
+ * Memoized poster image renderer with `loading="lazy"`, `decoding="async"`, and deterministic
+ * monogram fallback when no cover is set or image loading fails offline.
+ */
 import { memo, useEffect, useState } from 'react';
 import { getInitials } from '../constants';
 

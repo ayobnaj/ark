@@ -1,3 +1,8 @@
+/**
+ * @file src/components/CommandPalette.tsx
+ * Keyboard-driven quick switcher (`Ctrl/Cmd+K`). Note: the header Command button was intentionally
+ * removed to declutter the UI; keep this palette accessible via keyboard shortcut.
+ */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CustomListRecord, GameRecord, IpRecord, RouteId } from '../types';
 

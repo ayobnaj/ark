@@ -1,3 +1,7 @@
+/**
+ * @file src/components/CustomListModal.tsx
+ * Create/edit modal for user-curated custom collections (`CustomListRecord`, ranked or unranked).
+ */
 import { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { uid } from '../constants';

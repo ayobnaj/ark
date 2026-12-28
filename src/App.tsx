@@ -1,3 +1,26 @@
+/**
+ * @file src/App.tsx
+ * Main shell and state coordinator for Game Archive (100% offline/local-first, manual catalog).
+ *
+ * Guide for developers & AI assistants:
+ * - Persistence: IndexedDB (`src/lib/localDb.ts`, DB "game-archive" v3) holds games, experiences,
+ *   ips, and customLists. `localStorage` holds UI prefs, plugin flags (`ga-plugins-v1`), and
+ *   custom suggestions (`ga-custom-suggestions-v1`). Do NOT introduce Firebase or background sync.
+ * - Network policy: Zero automatic API calls. External metadata lookup in `server.ts` is strictly
+ *   opt-in via the `metadataApis` plugin and manual user click.
+ * - UI conventions: Dark minimal `#16181A` base / `#1D2023` surface / `#5B9BF0` accent, English
+ *   LTR, tabular numerals via `.font-num`.
+ * - Key layouts (preserve unless user asks to change):
+ *   - Desktop sidebar: permanently fixed icon-only (`md:w-[56px]`) with tooltips (no collapse toggle).
+ *   - Dashboard: Steam Library Home–inspired (sticky left quick game list + spotlight hero with
+ *     attached stats bar + wide lead card on Recent Games shelf).
+ *   - Settings & Statistics hub: compact two-column VS Code–style layout (top bar + narrow rail).
+ *   - Intentionally removed clutter: header Command button & Install App buttons (keep removed).
+ * - Shortcuts: `/` focuses search, `Ctrl/Cmd+K` opens CommandPalette, `Esc` blurs search/fields
+ *   before closing dialogs, `[` / `]` navigates Prev/Next in GameDetailView.
+ * - Performance: Modals and heavy views are lazy-loaded via `React.lazy`. Card/row handlers passed
+ *   to memoized children must stay wrapped in `useCallback`.
+ */
 import React, {
   lazy,
   memo,
@@ -324,6 +347,7 @@ export default function App() {
   const [settingsCategory, setSettingsCategory] = useState<
     'all' | 'display' | 'backup' | 'maintenance' | 'plugins' | 'system'
   >('display');
+  const [homeGameFilter, setHomeGameFilter] = useState('');
   const [plugins, setPlugins] = useState<PluginState>(loadPluginState);
   const [lastExportedAt, setLastExportedAt] = useState<string | null>(loadLastExportedAt);
   const [backlogSort, setBacklogSort] = useState<'recent' | 'shortest'>('recent');
@@ -863,6 +887,34 @@ export default function App() {
     if (playing.length > 0) return playing[0];
     return recentGames[0] || null;
   }, [games, recentGames]);
+
+  const totalLoggedHours = useMemo(
+    () => experiences.reduce((s, e) => s + (e.hours || 0), 0),
+    [experiences]
+  );
+
+  const avgArchiveScore = useMemo(() => {
+    const scored = games.filter((g) => g.personalScore != null);
+    if (scored.length === 0) return null;
+    return (
+      scored.reduce((s, g) => s + (g.personalScore || 0), 0) / scored.length
+    );
+  }, [games]);
+
+  const homeQuickList = useMemo(() => {
+    const q = homeGameFilter.trim().toLowerCase();
+    const filtered = q
+      ? games.filter((g) => g.title.toLowerCase().includes(q))
+      : games;
+    const sorted = [...filtered].sort((a, b) =>
+      a.title.localeCompare(b.title, 'en')
+    );
+    return {
+      favorites: sorted.filter((g) => g.isFavorite),
+      others: sorted.filter((g) => !g.isFavorite),
+      total: sorted.length,
+    };
+  }, [games, homeGameFilter]);
 
   const sortedExperiences = useMemo(
     () =>
@@ -1706,9 +1758,9 @@ export default function App() {
             </div>
           ) : (
             <>
-              {/* HOME / DASHBOARD */}
+              {/* HOME / DASHBOARD — Steam Library Home–inspired calm catalog */}
               {route === 'dashboard' && (
-                <div className="animate-fade-up space-y-4 pb-8 max-w-[1200px] mx-auto">
+                <div className="animate-fade-up pb-8 max-w-[1360px] mx-auto">
                   {games.length === 0 ? (
                     <div className="rounded-lg bg-[#1D2023] border border-white/[0.08] p-8 sm:p-12 text-center space-y-4 mt-2">
                       <div className="space-y-2 max-w-md mx-auto">
@@ -1739,488 +1791,714 @@ export default function App() {
                       </div>
                     </div>
                   ) : (
-                    <>
-                      {/* Row 1: Featured Hero + Compact 2x3 KPI Overview */}
-                      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-stretch">
-                        {featuredGame && (
-                          <section className="lg:col-span-7 relative overflow-hidden rounded-lg border border-white/[0.08] min-h-[158px] flex items-end bg-[#1D2023]">
-                            {(featuredGame.background || featuredGame.cover) && (
-                              <img
-                                src={featuredGame.background || featuredGame.cover}
-                                alt=""
-                                aria-hidden="true"
-                                decoding="async"
-                                referrerPolicy="no-referrer"
-                                className="absolute inset-0 w-full h-full object-cover opacity-30 pointer-events-none"
-                              />
+                    <div className="flex gap-4 items-start">
+                      {/* Left Steam-style Quick Game Rail */}
+                      <aside
+                        aria-label="Quick game list"
+                        className="hidden lg:flex flex-col w-[212px] shrink-0 bg-[#121416] border border-white/[0.08] rounded-lg overflow-hidden sticky top-0 max-h-[calc(100vh-86px)]"
+                      >
+                        <div className="p-2 border-b border-white/[0.08] flex items-center gap-1.5">
+                          <div className="relative flex-1 min-w-0">
+                            <Search className="w-3 h-3 text-[#6E7681] absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+                            <input
+                              type="text"
+                              value={homeGameFilter}
+                              onChange={(e) => setHomeGameFilter(e.target.value)}
+                              placeholder="Filter games..."
+                              className="w-full bg-[#1D2023] border border-white/[0.08] rounded pl-6 pr-6 py-1 text-[11px] text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#5B9BF0]"
+                            />
+                            {homeGameFilter && (
+                              <button
+                                type="button"
+                                onClick={() => setHomeGameFilter('')}
+                                aria-label="Clear filter"
+                                className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[#6E7681] hover:text-[#F0F2F4] cursor-pointer"
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
                             )}
-                            <div className="absolute inset-0 bg-gradient-to-t from-[#16181A] via-[#16181A]/75 to-[#16181A]/25" />
+                          </div>
+                        </div>
 
-                            <div className="relative p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-end justify-between gap-3 w-full">
-                              <div className="flex items-end gap-3 min-w-0">
-                                <button
-                                  type="button"
-                                  onClick={() => navigate('game', { gameId: featuredGame.id })}
-                                  className="hidden sm:block shrink-0 rounded overflow-hidden border border-white/[0.12] hover:border-white/30 transition-colors cursor-pointer"
-                                >
-                                  <CoverArt
-                                    title={featuredGame.title}
-                                    src={featuredGame.cover}
-                                    className="w-[72px] aspect-[2/3]"
-                                  />
-                                </button>
-                                <div className="space-y-1 min-w-0">
-                                  <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                                    <span
-                                      className={`font-medium ${
-                                        STATUS_META[featuredGame.status].textClass
-                                      }`}
-                                    >
-                                      {STATUS_META[featuredGame.status].label}
+                        <div className="flex-1 overflow-y-auto p-1.5 space-y-2">
+                          {homeQuickList.total === 0 ? (
+                            <div className="px-2 py-6 text-center text-[11px] text-[#6E7681]">
+                              No matches
+                            </div>
+                          ) : (
+                            <>
+                              {homeQuickList.favorites.length > 0 && (
+                                <div className="space-y-0.5">
+                                  <div className="px-1.5 py-1 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-[#6E7681]">
+                                    <span>Favorites</span>
+                                    <span className="font-num font-normal">
+                                      {homeQuickList.favorites.length}
                                     </span>
-                                    {featuredGame.releaseYear && (
-                                      <>
-                                        <span className="text-[#6E7681]" aria-hidden="true">·</span>
-                                        <span className="text-[#9CA3AC] font-num">
-                                          {featuredGame.releaseYear}
-                                        </span>
-                                      </>
-                                    )}
-                                    {featuredGame.platforms.length > 0 && (
-                                      <>
-                                        <span className="text-[#6E7681]" aria-hidden="true">·</span>
-                                        <span className="text-[#9CA3AC] truncate max-w-[180px]">
-                                          {featuredGame.platforms.join(', ')}
-                                        </span>
-                                      </>
-                                    )}
                                   </div>
-                                  <h1
-                                    onClick={() => navigate('game', { gameId: featuredGame.id })}
-                                    className="text-lg sm:text-xl font-bold text-[#F0F2F4] tracking-tight truncate cursor-pointer hover:text-white transition-colors"
-                                  >
-                                    {featuredGame.title}
-                                  </h1>
-                                  <div className="flex flex-wrap items-center gap-3 text-[11px] text-[#9CA3AC]">
-                                    <span className="font-num">
-                                      {formatNumber(
-                                        gameHoursMap.get(featuredGame.id) || 0,
-                                        1
-                                      )}
-                                      h
+                                  {homeQuickList.favorites.map((g) => {
+                                    const hrs = gameHoursMap.get(g.id) || 0;
+                                    const isFeatured = featuredGame?.id === g.id;
+                                    return (
+                                      <button
+                                        key={`ql-fav-${g.id}`}
+                                        type="button"
+                                        onClick={() => navigate('game', { gameId: g.id })}
+                                        onContextMenu={(e) => handleContextMenu(e, g)}
+                                        className={`w-full flex items-center gap-2 px-1.5 py-1 rounded text-left transition-colors cursor-pointer ${
+                                          isFeatured
+                                            ? 'bg-[#24282C] text-[#F0F2F4]'
+                                            : 'text-[#D1D5DB] hover:bg-[#1D2023] hover:text-[#F0F2F4]'
+                                        }`}
+                                      >
+                                        <CoverArt
+                                          title={g.title}
+                                          src={g.cover}
+                                          className="w-4 h-6 rounded-[2px] shrink-0"
+                                          placeholderTextClass="text-[7px]"
+                                        />
+                                        <span className="text-[11px] truncate flex-1">
+                                          {g.title}
+                                        </span>
+                                        {hrs > 0 ? (
+                                          <span className="text-[10px] font-num text-[#6E7681] shrink-0">
+                                            {formatNumber(hrs, hrs >= 10 ? 0 : 1)}h
+                                          </span>
+                                        ) : (
+                                          <Star className="w-2.5 h-2.5 text-[#E3B864] fill-[#E3B864] shrink-0" />
+                                        )}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              )}
+
+                              {homeQuickList.others.length > 0 && (
+                                <div className="space-y-0.5">
+                                  <div className="px-1.5 py-1 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-[#6E7681]">
+                                    <span>All Games</span>
+                                    <span className="font-num font-normal">
+                                      {homeQuickList.others.length}
                                     </span>
-                                    {featuredGame.personalScore != null && (
-                                      <span className="font-num">
-                                        {formatNumber(featuredGame.personalScore, 1)} / 10
+                                  </div>
+                                  {homeQuickList.others.map((g) => {
+                                    const hrs = gameHoursMap.get(g.id) || 0;
+                                    const isFeatured = featuredGame?.id === g.id;
+                                    const statusDot =
+                                      g.status === 'playing'
+                                        ? 'bg-[#5B9BF0]'
+                                        : g.status === 'completed'
+                                          ? 'bg-[#7AC491]'
+                                          : 'bg-transparent';
+                                    return (
+                                      <button
+                                        key={`ql-${g.id}`}
+                                        type="button"
+                                        onClick={() => navigate('game', { gameId: g.id })}
+                                        onContextMenu={(e) => handleContextMenu(e, g)}
+                                        className={`w-full flex items-center gap-2 px-1.5 py-1 rounded text-left transition-colors cursor-pointer ${
+                                          isFeatured
+                                            ? 'bg-[#24282C] text-[#F0F2F4]'
+                                            : 'text-[#9CA3AC] hover:bg-[#1D2023] hover:text-[#F0F2F4]'
+                                        }`}
+                                      >
+                                        <CoverArt
+                                          title={g.title}
+                                          src={g.cover}
+                                          className="w-4 h-6 rounded-[2px] shrink-0"
+                                          placeholderTextClass="text-[7px]"
+                                        />
+                                        <span className="text-[11px] truncate flex-1">
+                                          {g.title}
+                                        </span>
+                                        {hrs > 0 ? (
+                                          <span className="text-[10px] font-num text-[#6E7681] shrink-0">
+                                            {formatNumber(hrs, hrs >= 10 ? 0 : 1)}h
+                                          </span>
+                                        ) : (
+                                          <span
+                                            className={`w-1.5 h-1.5 rounded-full shrink-0 ${statusDot}`}
+                                          />
+                                        )}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </>
+                          )}
+                        </div>
+
+                        <div className="px-2.5 py-1.5 border-t border-white/[0.08] flex items-center justify-between text-[10px] font-num text-[#6E7681]">
+                          <span>{formatNumber(games.length)} titles</span>
+                          <span>{formatNumber(totalLoggedHours, 0)}h logged</span>
+                        </div>
+                      </aside>
+
+                      {/* Right Steam Library Home Canvas */}
+                      <div className="flex-1 min-w-0 space-y-4">
+                        {/* Spotlight Hero + Attached Stats Strip */}
+                        <section className="rounded-lg border border-white/[0.08] overflow-hidden bg-[#1D2023]">
+                          {featuredGame && (
+                            <div className="relative min-h-[168px] flex items-end overflow-hidden">
+                              {(featuredGame.background || featuredGame.cover) && (
+                                <img
+                                  src={featuredGame.background || featuredGame.cover}
+                                  alt=""
+                                  aria-hidden="true"
+                                  decoding="async"
+                                  referrerPolicy="no-referrer"
+                                  className="absolute inset-0 w-full h-full object-cover opacity-35 pointer-events-none"
+                                />
+                              )}
+                              <div className="absolute inset-0 bg-gradient-to-t from-[#1D2023] via-[#1D2023]/65 to-[#16181A]/20" />
+                              <div className="absolute inset-0 bg-gradient-to-r from-[#16181A]/85 via-transparent to-transparent" />
+
+                              <div className="relative p-4 flex flex-col sm:flex-row sm:items-end justify-between gap-3.5 w-full">
+                                <div className="flex items-end gap-3.5 min-w-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => navigate('game', { gameId: featuredGame.id })}
+                                    className="hidden sm:block shrink-0 rounded overflow-hidden border border-white/[0.14] hover:border-white/35 transition-colors cursor-pointer"
+                                  >
+                                    <CoverArt
+                                      title={featuredGame.title}
+                                      src={featuredGame.cover}
+                                      className="w-[78px] aspect-[2/3]"
+                                    />
+                                  </button>
+                                  <div className="space-y-1 min-w-0">
+                                    <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                                      <span
+                                        className={`font-medium ${
+                                          STATUS_META[featuredGame.status].textClass
+                                        }`}
+                                      >
+                                        {STATUS_META[featuredGame.status].label}
                                       </span>
-                                    )}
-                                    {featuredGame.developer && (
-                                      <span className="truncate max-w-[180px]">
-                                        {featuredGame.developer}
+                                      {featuredGame.releaseYear && (
+                                        <>
+                                          <span className="text-[#6E7681]" aria-hidden="true">·</span>
+                                          <span className="text-[#9CA3AC] font-num">
+                                            {featuredGame.releaseYear}
+                                          </span>
+                                        </>
+                                      )}
+                                      {featuredGame.platforms.length > 0 && (
+                                        <>
+                                          <span className="text-[#6E7681]" aria-hidden="true">·</span>
+                                          <span className="text-[#9CA3AC] truncate max-w-[200px]">
+                                            {featuredGame.platforms.join(', ')}
+                                          </span>
+                                        </>
+                                      )}
+                                    </div>
+                                    <h1
+                                      onClick={() => navigate('game', { gameId: featuredGame.id })}
+                                      className="text-xl sm:text-2xl font-bold text-[#F0F2F4] tracking-tight truncate cursor-pointer hover:text-white transition-colors"
+                                    >
+                                      {featuredGame.title}
+                                    </h1>
+                                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-[#9CA3AC]">
+                                      <span>
+                                        Hours{' '}
+                                        <strong className="font-num text-[#F0F2F4] font-semibold">
+                                          {formatNumber(gameHoursMap.get(featuredGame.id) || 0, 1)}h
+                                        </strong>
                                       </span>
-                                    )}
+                                      {featuredGame.personalScore != null && (
+                                        <span>
+                                          Score{' '}
+                                          <strong className="font-num text-[#F0F2F4] font-semibold">
+                                            {formatNumber(featuredGame.personalScore, 1)} / 10
+                                          </strong>
+                                        </span>
+                                      )}
+                                      {featuredGame.developer && (
+                                        <span className="truncate max-w-[200px]">
+                                          {featuredGame.developer}
+                                        </span>
+                                      )}
+                                      <span className="text-[#6E7681]">
+                                        Updated {timeAgo(featuredGame.updatedAt)}
+                                      </span>
+                                    </div>
                                   </div>
                                 </div>
-                              </div>
 
-                              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    navigate('game', { gameId: featuredGame.id })
-                                  }
-                                  className="px-3 py-1.5 rounded-md text-xs font-semibold btn-primary cursor-pointer"
-                                >
-                                  Open
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => openLogSession(featuredGame)}
-                                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-md text-xs font-medium bg-[#24282C] hover:bg-[#2C3036] text-[#F0F2F4] border border-white/[0.08] cursor-pointer"
-                                >
-                                  <Plus className="w-3.5 h-3.5" />
-                                  Log
-                                </button>
+                                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => navigate('game', { gameId: featuredGame.id })}
+                                    className="px-3.5 py-1.5 rounded-md text-xs font-semibold btn-primary cursor-pointer"
+                                  >
+                                    Open
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => openLogSession(featuredGame)}
+                                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-md text-xs font-medium bg-[#24282C]/90 hover:bg-[#2C3036] text-[#F0F2F4] border border-white/[0.1] cursor-pointer"
+                                  >
+                                    <Plus className="w-3.5 h-3.5" />
+                                    Log
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleQuickLogHour(featuredGame)}
+                                    title="Quick log +1h today"
+                                    className="px-2.5 py-1.5 rounded-md text-xs font-num font-medium bg-[#24282C]/90 hover:bg-[#2C3036] text-[#D1D5DB] border border-white/[0.1] cursor-pointer"
+                                  >
+                                    +1h
+                                  </button>
+                                </div>
                               </div>
                             </div>
-                          </section>
-                        )}
+                          )}
 
-                        <section
-                          className={`${featuredGame ? 'lg:col-span-5' : 'lg:col-span-12'} flex flex-col justify-between gap-2`}
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <h2 className="text-xs font-semibold text-[#F0F2F4]">Overview</h2>
-                            <div className="flex items-center gap-3">
+                          {/* Attached Steam-style Stats Strip */}
+                          <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 border-t border-white/[0.08] bg-[#191C1F] text-xs">
+                            <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setStatusFilter('all');
+                                  navigate('library');
+                                }}
+                                className="flex items-baseline gap-1.5 hover:text-white transition-colors cursor-pointer"
+                              >
+                                <span className="font-num font-semibold text-[#F0F2F4]">
+                                  {formatNumber(games.length)}
+                                </span>
+                                <span className="text-[11px] text-[#6E7681]">Titles</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setStatusFilter('completed');
+                                  navigate('library');
+                                }}
+                                className="flex items-baseline gap-1.5 hover:opacity-90 transition-opacity cursor-pointer"
+                              >
+                                <span className="font-num font-semibold text-[#7AC491]">
+                                  {formatNumber(statusCounts.completed)}
+                                </span>
+                                <span className="text-[11px] text-[#6E7681]">Completed</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => navigate('backlog')}
+                                className="flex items-baseline gap-1.5 hover:text-white transition-colors cursor-pointer"
+                              >
+                                <span className="font-num font-semibold text-[#F0F2F4]">
+                                  {formatNumber(backlogGames.length)}
+                                </span>
+                                <span className="text-[11px] text-[#6E7681]">Backlog</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => navigate('history')}
+                                className="flex items-baseline gap-1.5 hover:text-white transition-colors cursor-pointer"
+                              >
+                                <span className="font-num font-semibold text-[#F0F2F4]">
+                                  {formatNumber(totalLoggedHours, 1)}h
+                                </span>
+                                <span className="text-[11px] text-[#6E7681]">Logged</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => navigate('statistics')}
+                                className="flex items-baseline gap-1.5 hover:text-white transition-colors cursor-pointer"
+                              >
+                                <span className="font-num font-semibold text-[#F0F2F4]">
+                                  {avgArchiveScore != null
+                                    ? formatNumber(avgArchiveScore, 1)
+                                    : '—'}
+                                </span>
+                                <span className="text-[11px] text-[#6E7681]">Avg Score</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => navigate('favorites')}
+                                className="flex items-baseline gap-1.5 hover:opacity-90 transition-opacity cursor-pointer"
+                              >
+                                <span className="font-num font-semibold text-[#E3B864]">
+                                  {formatNumber(favoriteGames.length)}
+                                </span>
+                                <span className="text-[11px] text-[#6E7681]">Favorites</span>
+                              </button>
+                            </div>
+
+                            <div className="flex items-center gap-3 shrink-0">
                               {backlogGames.length > 0 && (
                                 <button
                                   type="button"
                                   onClick={pickRandomBacklog}
-                                  className="inline-flex items-center gap-1 text-[11px] text-[#9CA3AC] hover:text-[#F0F2F4] transition-colors cursor-pointer"
+                                  className="inline-flex items-center gap-1 text-[11px] text-[#9CA3AC] hover:text-[#F0F2F4] cursor-pointer"
                                 >
                                   <Shuffle className="w-3 h-3" />
-                                  <span>Pick</span>
+                                  Pick Random
                                 </button>
                               )}
                               <button
                                 type="button"
                                 onClick={() => navigate('statistics')}
-                                className="text-[11px] text-[#7AB0F5] hover:underline cursor-pointer"
+                                className="text-[11px] font-medium text-[#7AB0F5] hover:underline cursor-pointer"
                               >
-                                Full Stats
+                                Statistics
                               </button>
                             </div>
                           </div>
-
-                          <div
-                            className={`grid gap-2 flex-1 ${
-                              featuredGame
-                                ? 'grid-cols-3'
-                                : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-6'
-                            }`}
-                          >
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setStatusFilter('all');
-                                navigate('library');
-                              }}
-                              className="bg-[#1D2023] border border-white/[0.08] hover:border-white/20 rounded-lg px-2.5 py-2 text-left transition-colors cursor-pointer"
-                            >
-                              <div className="text-[10px] text-[#6E7681]">Titles</div>
-                              <div className="text-base font-semibold font-num text-[#F0F2F4]">
-                                {formatNumber(games.length)}
-                              </div>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setStatusFilter('completed');
-                                navigate('library');
-                              }}
-                              className="bg-[#1D2023] border border-white/[0.08] hover:border-white/20 rounded-lg px-2.5 py-2 text-left transition-colors cursor-pointer"
-                            >
-                              <div className="text-[10px] text-[#6E7681]">Completed</div>
-                              <div className="text-base font-semibold font-num text-[#7AC491]">
-                                {formatNumber(statusCounts.completed)}
-                              </div>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => navigate('backlog')}
-                              className="bg-[#1D2023] border border-white/[0.08] hover:border-white/20 rounded-lg px-2.5 py-2 text-left transition-colors cursor-pointer"
-                            >
-                              <div className="text-[10px] text-[#6E7681]">Backlog</div>
-                              <div className="text-base font-semibold font-num text-[#F0F2F4]">
-                                {formatNumber(backlogGames.length)}
-                              </div>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => navigate('history')}
-                              className="bg-[#1D2023] border border-white/[0.08] hover:border-white/20 rounded-lg px-2.5 py-2 text-left transition-colors cursor-pointer"
-                            >
-                              <div className="text-[10px] text-[#6E7681]">Logged</div>
-                              <div className="text-base font-semibold font-num text-[#F0F2F4]">
-                                {formatNumber(
-                                  experiences.reduce((s, e) => s + (e.hours || 0), 0),
-                                  1
-                                )}
-                                h
-                              </div>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => navigate('statistics')}
-                              className="bg-[#1D2023] border border-white/[0.08] hover:border-white/20 rounded-lg px-2.5 py-2 text-left transition-colors cursor-pointer"
-                            >
-                              <div className="text-[10px] text-[#6E7681]">Avg Score</div>
-                              <div className="text-base font-semibold font-num text-[#F0F2F4]">
-                                {(() => {
-                                  const scored = games.filter((g) => g.personalScore != null);
-                                  return scored.length > 0
-                                    ? formatNumber(
-                                        scored.reduce((s, g) => s + (g.personalScore || 0), 0) /
-                                          scored.length,
-                                        1
-                                      )
-                                    : '—';
-                                })()}
-                              </div>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => navigate('favorites')}
-                              className="bg-[#1D2023] border border-white/[0.08] hover:border-white/20 rounded-lg px-2.5 py-2 text-left transition-colors cursor-pointer"
-                            >
-                              <div className="text-[10px] text-[#6E7681]">Favorites</div>
-                              <div className="text-base font-semibold font-num text-[#E3B864]">
-                                {formatNumber(favoriteGames.length)}
-                              </div>
-                            </button>
-                          </div>
                         </section>
-                      </div>
 
-                      {/* Row 2: Recently Updated Shelf */}
-                      <section className="space-y-2">
-                        <div className="flex items-center justify-between">
-                          <h2 className="text-xs font-semibold text-[#F0F2F4]">
-                            Recently Updated
-                          </h2>
-                          <button
-                            type="button"
-                            onClick={() => navigate('library')}
-                            className="text-[11px] text-[#9CA3AC] hover:text-[#F0F2F4] cursor-pointer"
-                          >
-                            View library
-                          </button>
-                        </div>
-                        <div className="flex gap-2.5 overflow-x-auto pb-1 -mx-1 px-1 snap-x snap-mandatory">
-                          {recentGames.map((g) => (
-                            <GamePosterCard
-                              key={g.id}
-                              game={g}
-                              hours={gameHoursMap.get(g.id) || 0}
-                              className="w-[112px] sm:w-[122px] shrink-0 snap-start"
-                              onOpenGame={handleOpenGameCard}
-                              onEditGame={openEditGame}
-                              onContextMenuGame={handleContextMenu}
-                            />
-                          ))}
-                        </div>
-                      </section>
-
-                      {/* Row 3: Favorites Shelf */}
-                      <section className="space-y-2">
-                        <div className="flex items-center justify-between">
-                          <h2 className="text-xs font-semibold text-[#F0F2F4]">
-                            Favorites
-                            <span className="ml-2 text-[11px] font-num font-normal text-[#6E7681]">
-                              {formatNumber(favoriteGames.length)}
-                            </span>
-                          </h2>
-                          {favoriteGames.length > 0 && (
+                        {/* Steam Shelf 1: Recent Games (Wide Lead Card + Portrait Cards) */}
+                        <section className="space-y-2">
+                          <div className="flex items-center justify-between border-b border-white/[0.06] pb-1.5">
+                            <h2 className="text-[11px] font-semibold uppercase tracking-wider text-[#9CA3AC]">
+                              Recent Games
+                            </h2>
                             <button
                               type="button"
-                              onClick={() => navigate('favorites')}
+                              onClick={() => navigate('library')}
                               className="text-[11px] text-[#9CA3AC] hover:text-[#F0F2F4] cursor-pointer"
                             >
-                              View all
+                              View library
                             </button>
-                          )}
-                        </div>
-                        {favoriteGames.length === 0 ? (
-                          <div className="bg-[#1D2023] border border-white/[0.08] rounded-lg px-3.5 py-2.5 text-xs text-[#6E7681]">
-                            No favorites yet — star any game to pin it here.
                           </div>
-                        ) : (
                           <div className="flex gap-2.5 overflow-x-auto pb-1 -mx-1 px-1 snap-x snap-mandatory">
-                            {favoriteGames.slice(0, 10).map((g) => (
+                            {recentGames[0] && (() => {
+                              const lead = recentGames[0];
+                              const leadHrs = gameHoursMap.get(lead.id) || 0;
+                              const leadMeta = STATUS_META[lead.status];
+                              return (
+                                <div
+                                  key={`lead-${lead.id}`}
+                                  onClick={() => handleOpenGameCard(lead)}
+                                  onContextMenu={(e) => handleContextMenu(e, lead)}
+                                  className="group relative w-[256px] shrink-0 snap-start cursor-pointer select-none"
+                                >
+                                  <div className="relative h-[174px] rounded-md overflow-hidden border border-white/[0.08] group-hover:border-white/25 card-lift bg-[#1D2023]">
+                                    {(lead.background || lead.cover) ? (
+                                      <img
+                                        src={lead.background || lead.cover}
+                                        alt={lead.title}
+                                        decoding="async"
+                                        referrerPolicy="no-referrer"
+                                        className="w-full h-full object-cover transition-transform duration-200 group-hover:scale-[1.03]"
+                                      />
+                                    ) : (
+                                      <CoverArt
+                                        title={lead.title}
+                                        className="w-full h-full"
+                                        placeholderTextClass="text-2xl"
+                                      />
+                                    )}
+                                    <div className="absolute inset-0 bg-gradient-to-t from-[#16181A]/90 via-[#16181A]/20 to-transparent" />
+                                    <div className="absolute top-2 right-2 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          openEditGame(lead);
+                                        }}
+                                        aria-label="Edit"
+                                        className="p-1.5 rounded bg-[#16181A]/90 hover:bg-[#2C3036] text-[#F0F2F4] cursor-pointer"
+                                      >
+                                        <Edit3 className="w-3.5 h-3.5" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          handleContextMenu(e, lead);
+                                        }}
+                                        aria-label="More"
+                                        className="p-1.5 rounded bg-[#16181A]/90 hover:bg-[#2C3036] text-[#F0F2F4] cursor-pointer"
+                                      >
+                                        <MoreHorizontal className="w-3.5 h-3.5" />
+                                      </button>
+                                    </div>
+                                    <div className="absolute bottom-2.5 left-3 right-3 flex items-end justify-between gap-2">
+                                      <span className="text-[11px] font-medium text-[#D1D5DB]">
+                                        Last active {timeAgo(lead.updatedAt)}
+                                      </span>
+                                      {leadHrs > 0 && (
+                                        <span className="text-[11px] font-num font-semibold text-[#F0F2F4]">
+                                          {formatNumber(leadHrs, 1)}h
+                                        </span>
+                                      )}
+                                    </div>
+                                  </div>
+                                  <div className="pt-1.5 space-y-0.5">
+                                    <div className="flex items-center gap-1.5">
+                                      <span className="text-xs font-medium text-[#F0F2F4] truncate flex-1">
+                                        {lead.title}
+                                      </span>
+                                      {lead.isFavorite && (
+                                        <Star className="w-3 h-3 text-[#E3B864] fill-[#E3B864] shrink-0" />
+                                      )}
+                                    </div>
+                                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                                      <span className={`truncate ${leadMeta.textClass}`}>
+                                        {leadMeta.label}
+                                      </span>
+                                      <span className="font-num text-[#9CA3AC] shrink-0">
+                                        {lead.personalScore != null
+                                          ? formatNumber(lead.personalScore, 1)
+                                          : lead.releaseYear
+                                            ? String(lead.releaseYear)
+                                            : ''}
+                                      </span>
+                                    </div>
+                                  </div>
+                                </div>
+                              );
+                            })()}
+                            {recentGames.slice(1).map((g) => (
                               <GamePosterCard
-                                key={`fav-${g.id}`}
+                                key={g.id}
                                 game={g}
                                 hours={gameHoursMap.get(g.id) || 0}
-                                className="w-[112px] sm:w-[122px] shrink-0 snap-start"
+                                className="w-[116px] shrink-0 snap-start"
                                 onOpenGame={handleOpenGameCard}
                                 onEditGame={openEditGame}
                                 onContextMenuGame={handleContextMenu}
                               />
                             ))}
                           </div>
-                        )}
-                      </section>
+                        </section>
 
-                      {/* Row 4: Lists + Recent Activity side-by-side */}
-                      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
-                        <section className="lg:col-span-7 space-y-2">
-                          <div className="flex items-center justify-between gap-2">
-                            <h2 className="text-xs font-semibold text-[#F0F2F4]">
-                              Lists
-                              <span className="ml-2 text-[11px] font-num font-normal text-[#6E7681]">
-                                {formatNumber(customLists.length)}
+                        {/* Steam Shelf 2: Favorites */}
+                        <section className="space-y-2">
+                          <div className="flex items-center justify-between border-b border-white/[0.06] pb-1.5">
+                            <h2 className="text-[11px] font-semibold uppercase tracking-wider text-[#9CA3AC]">
+                              Favorites
+                              <span className="ml-2 font-num font-normal text-[#6E7681]">
+                                {formatNumber(favoriteGames.length)}
                               </span>
                             </h2>
-                            <div className="flex items-center gap-3">
-                              {customLists.length > 0 && (
-                                <button
-                                  type="button"
-                                  onClick={() => navigate('lists')}
-                                  className="text-[11px] text-[#9CA3AC] hover:text-[#F0F2F4] cursor-pointer"
-                                >
-                                  Manage
-                                </button>
-                              )}
+                            {favoriteGames.length > 0 && (
                               <button
                                 type="button"
-                                onClick={openAddList}
-                                className="inline-flex items-center gap-1 text-[11px] font-medium text-[#7AB0F5] hover:underline cursor-pointer"
+                                onClick={() => navigate('favorites')}
+                                className="text-[11px] text-[#9CA3AC] hover:text-[#F0F2F4] cursor-pointer"
                               >
-                                <Plus className="w-3 h-3" />
-                                New List
+                                View all
                               </button>
-                            </div>
+                            )}
                           </div>
-
-                          {customLists.length === 0 ? (
-                            <div className="bg-[#1D2023] border border-white/[0.08] rounded-lg px-3.5 py-3 text-xs text-[#6E7681]">
-                              No custom lists yet. Create a shelf or ranked list.
+                          {favoriteGames.length === 0 ? (
+                            <div className="bg-[#1D2023] border border-white/[0.08] rounded-lg px-3.5 py-2.5 text-xs text-[#6E7681]">
+                              No favorites yet — star any game to pin it here.
                             </div>
                           ) : (
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                              {customLists.slice(0, 4).map((lst) => {
-                                const items = lst.gameIds
-                                  .map((id) => gameMap.get(id))
-                                  .filter((g): g is GameRecord => Boolean(g));
-                                return (
-                                  <button
-                                    key={lst.id}
-                                    type="button"
-                                    onClick={() => navigate('list', { listId: lst.id })}
-                                    className="bg-[#1D2023] border border-white/[0.08] hover:border-white/20 rounded-lg p-2.5 text-left flex items-center gap-2.5 transition-colors cursor-pointer"
-                                  >
-                                    <div className="flex -space-x-2 shrink-0">
-                                      {items.slice(0, 3).map((g) => (
-                                        <CoverArt
-                                          key={g.id}
-                                          title={g.title}
-                                          src={g.cover}
-                                          className="w-7 h-[40px] rounded border border-[#16181A]"
-                                          placeholderTextClass="text-[8px]"
-                                        />
-                                      ))}
-                                      {items.length === 0 && (
-                                        <div className="w-7 h-[40px] rounded bg-[#24282C] border border-white/[0.06]" />
-                                      )}
-                                    </div>
-                                    <div className="min-w-0 flex-1">
-                                      <div className="flex items-center justify-between gap-2">
-                                        <span className="text-xs font-medium text-[#F0F2F4] truncate">
-                                          {lst.name}
-                                        </span>
-                                        <span className="text-[11px] font-num text-[#6E7681] shrink-0">
-                                          {formatNumber(items.length)}
-                                        </span>
-                                      </div>
-                                      <div className="text-[10px] text-[#6E7681] truncate">
-                                        {lst.isRanked ? 'Ranked' : 'Shelf'}
-                                        {lst.description ? ` · ${lst.description}` : ''}
-                                      </div>
-                                    </div>
-                                  </button>
-                                );
-                              })}
+                            <div className="flex gap-2.5 overflow-x-auto pb-1 -mx-1 px-1 snap-x snap-mandatory">
+                              {favoriteGames.slice(0, 10).map((g) => (
+                                <GamePosterCard
+                                  key={`fav-${g.id}`}
+                                  game={g}
+                                  hours={gameHoursMap.get(g.id) || 0}
+                                  className="w-[116px] shrink-0 snap-start"
+                                  onOpenGame={handleOpenGameCard}
+                                  onEditGame={openEditGame}
+                                  onContextMenuGame={handleContextMenu}
+                                />
+                              ))}
                             </div>
                           )}
                         </section>
 
-                        <section className="lg:col-span-5 space-y-2">
-                          <div className="flex items-center justify-between">
-                            <h2 className="text-xs font-semibold text-[#F0F2F4]">
-                              Recent Activity
-                            </h2>
-                            <button
-                              type="button"
-                              onClick={() => navigate('history')}
-                              className="text-[11px] text-[#9CA3AC] hover:text-[#F0F2F4] cursor-pointer"
-                            >
-                              History
-                            </button>
-                          </div>
-                          {sortedExperiences.length === 0 ? (
-                            <div className="bg-[#1D2023] border border-white/[0.08] rounded-lg px-3.5 py-3 text-xs text-[#6E7681]">
-                              No sessions logged yet.
-                            </div>
-                          ) : (
-                            <div className="bg-[#1D2023] border border-white/[0.08] rounded-lg divide-y divide-white/[0.06]">
-                              {sortedExperiences.slice(0, 4).map((exp) => {
-                                const g = gameMap.get(exp.gameId);
-                                if (!g) return null;
-                                return (
+                        {/* Steam Shelf 3: Collections & Activity */}
+                        <div className="grid grid-cols-1 xl:grid-cols-12 gap-3">
+                          <section className="xl:col-span-7 space-y-2">
+                            <div className="flex items-center justify-between gap-2 border-b border-white/[0.06] pb-1.5">
+                              <h2 className="text-[11px] font-semibold uppercase tracking-wider text-[#9CA3AC]">
+                                Collections
+                                <span className="ml-2 font-num font-normal text-[#6E7681]">
+                                  {formatNumber(customLists.length)}
+                                </span>
+                              </h2>
+                              <div className="flex items-center gap-3">
+                                {customLists.length > 0 && (
                                   <button
-                                    key={exp.id}
                                     type="button"
-                                    onClick={() => navigate('game', { gameId: g.id })}
-                                    className="w-full flex items-center justify-between gap-2.5 px-2.5 py-1.5 hover:bg-[#24282C]/60 text-left transition-colors cursor-pointer"
+                                    onClick={() => navigate('lists')}
+                                    className="text-[11px] text-[#9CA3AC] hover:text-[#F0F2F4] cursor-pointer"
                                   >
-                                    <div className="flex items-center gap-2 min-w-0">
-                                      <CoverArt
-                                        title={g.title}
-                                        src={g.cover}
-                                        className="w-6 h-[34px] rounded shrink-0"
-                                        placeholderTextClass="text-[8px]"
-                                      />
-                                      <div className="min-w-0">
-                                        <div className="text-xs font-medium text-[#F0F2F4] truncate">
-                                          {g.title}
-                                        </div>
-                                        <div className="text-[10px] text-[#6E7681] truncate">
-                                          {exp.notes || 'Session logged'}
-                                        </div>
-                                      </div>
-                                    </div>
-                                    <div className="text-right shrink-0">
-                                      <div className="text-[11px] font-num text-[#D1D5DB]">
-                                        {exp.hours != null ? `${formatNumber(exp.hours, 1)}h` : 'Log'}
-                                      </div>
-                                      <div className="text-[10px] text-[#6E7681]">
-                                        {timeAgo(exp.startedAt || exp.createdAt)}
-                                      </div>
-                                    </div>
+                                    Manage
                                   </button>
-                                );
-                              })}
-                            </div>
-                          )}
-                        </section>
-                      </div>
-
-                      {/* Row 5: Compact Offline Suggested Next Strip */}
-                      {suggestedNextGames.length > 0 && (
-                        <section className="space-y-2">
-                          <div className="flex items-center justify-between gap-2">
-                            <h2 className="text-xs font-semibold text-[#F0F2F4]">
-                              Suggested to Add
-                              <span className="ml-2 text-[11px] font-num font-normal text-[#6E7681]">
-                                offline · {formatNumber(allSuggestions.length)}
-                              </span>
-                            </h2>
-                            <button
-                              type="button"
-                              onClick={() => navigate('suggestions')}
-                              className="text-[11px] text-[#9CA3AC] hover:text-[#F0F2F4] cursor-pointer"
-                            >
-                              Browse all
-                            </button>
-                          </div>
-                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
-                            {suggestedNextGames.map((entry) => (
-                              <div
-                                key={`dash-sug-${entry.title}-${entry.releaseYear}`}
-                                className="bg-[#1D2023] border border-white/[0.08] rounded-lg px-2.5 py-2 flex items-center justify-between gap-2"
-                              >
-                                <div className="min-w-0">
-                                  <div className="text-xs font-medium text-[#F0F2F4] truncate">
-                                    {entry.title}
-                                  </div>
-                                  <div className="text-[10px] text-[#6E7681] truncate">
-                                    {entry.developer} ·{' '}
-                                    <span className="font-num">{entry.releaseYear}</span>
-                                  </div>
-                                </div>
+                                )}
                                 <button
                                   type="button"
-                                  onClick={() => openAddFromSuggestion(entry)}
-                                  className="shrink-0 text-[11px] font-medium text-[#7AB0F5] hover:underline cursor-pointer"
+                                  onClick={openAddList}
+                                  className="inline-flex items-center gap-1 text-[11px] font-medium text-[#7AB0F5] hover:underline cursor-pointer"
                                 >
-                                  + Add
+                                  <Plus className="w-3 h-3" />
+                                  New Shelf
                                 </button>
                               </div>
-                            ))}
-                          </div>
-                        </section>
-                      )}
-                    </>
+                            </div>
+
+                            {customLists.length === 0 ? (
+                              <div className="bg-[#1D2023] border border-white/[0.08] rounded-lg px-3.5 py-3 text-xs text-[#6E7681]">
+                                No custom collections yet. Create a shelf or ranked list.
+                              </div>
+                            ) : (
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                {customLists.slice(0, 4).map((lst) => {
+                                  const items = lst.gameIds
+                                    .map((id) => gameMap.get(id))
+                                    .filter((g): g is GameRecord => Boolean(g));
+                                  return (
+                                    <button
+                                      key={lst.id}
+                                      type="button"
+                                      onClick={() => navigate('list', { listId: lst.id })}
+                                      className="bg-[#1D2023] border border-white/[0.08] hover:border-white/20 rounded-lg p-2.5 text-left flex items-center gap-2.5 transition-colors cursor-pointer"
+                                    >
+                                      <div className="flex -space-x-2 shrink-0">
+                                        {items.slice(0, 3).map((g) => (
+                                          <CoverArt
+                                            key={g.id}
+                                            title={g.title}
+                                            src={g.cover}
+                                            className="w-7 h-[40px] rounded border border-[#16181A]"
+                                            placeholderTextClass="text-[8px]"
+                                          />
+                                        ))}
+                                        {items.length === 0 && (
+                                          <div className="w-7 h-[40px] rounded bg-[#24282C] border border-white/[0.06]" />
+                                        )}
+                                      </div>
+                                      <div className="min-w-0 flex-1">
+                                        <div className="flex items-center justify-between gap-2">
+                                          <span className="text-xs font-medium text-[#F0F2F4] truncate">
+                                            {lst.name}
+                                          </span>
+                                          <span className="text-[11px] font-num text-[#6E7681] shrink-0">
+                                            {formatNumber(items.length)}
+                                          </span>
+                                        </div>
+                                        <div className="text-[10px] text-[#6E7681] truncate">
+                                          {lst.isRanked ? 'Ranked' : 'Shelf'}
+                                          {lst.description ? ` · ${lst.description}` : ''}
+                                        </div>
+                                      </div>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </section>
+
+                          <section className="xl:col-span-5 space-y-2">
+                            <div className="flex items-center justify-between border-b border-white/[0.06] pb-1.5">
+                              <h2 className="text-[11px] font-semibold uppercase tracking-wider text-[#9CA3AC]">
+                                Activity
+                              </h2>
+                              <button
+                                type="button"
+                                onClick={() => navigate('history')}
+                                className="text-[11px] text-[#9CA3AC] hover:text-[#F0F2F4] cursor-pointer"
+                              >
+                                History
+                              </button>
+                            </div>
+                            {sortedExperiences.length === 0 ? (
+                              <div className="bg-[#1D2023] border border-white/[0.08] rounded-lg px-3.5 py-3 text-xs text-[#6E7681]">
+                                No sessions logged yet.
+                              </div>
+                            ) : (
+                              <div className="bg-[#1D2023] border border-white/[0.08] rounded-lg divide-y divide-white/[0.06]">
+                                {sortedExperiences.slice(0, 4).map((exp) => {
+                                  const g = gameMap.get(exp.gameId);
+                                  if (!g) return null;
+                                  return (
+                                    <button
+                                      key={exp.id}
+                                      type="button"
+                                      onClick={() => navigate('game', { gameId: g.id })}
+                                      className="w-full flex items-center justify-between gap-2.5 px-2.5 py-1.5 hover:bg-[#24282C]/60 text-left transition-colors cursor-pointer"
+                                    >
+                                      <div className="flex items-center gap-2 min-w-0">
+                                        <CoverArt
+                                          title={g.title}
+                                          src={g.cover}
+                                          className="w-6 h-[34px] rounded shrink-0"
+                                          placeholderTextClass="text-[8px]"
+                                        />
+                                        <div className="min-w-0">
+                                          <div className="text-xs font-medium text-[#F0F2F4] truncate">
+                                            {g.title}
+                                          </div>
+                                          <div className="text-[10px] text-[#6E7681] truncate">
+                                            {exp.notes || 'Session logged'}
+                                          </div>
+                                        </div>
+                                      </div>
+                                      <div className="text-right shrink-0">
+                                        <div className="text-[11px] font-num text-[#D1D5DB]">
+                                          {exp.hours != null
+                                            ? `${formatNumber(exp.hours, 1)}h`
+                                            : 'Log'}
+                                        </div>
+                                        <div className="text-[10px] text-[#6E7681]">
+                                          {timeAgo(exp.startedAt || exp.createdAt)}
+                                        </div>
+                                      </div>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </section>
+                        </div>
+
+                        {/* Steam Shelf 4: Offline Suggested to Add */}
+                        {suggestedNextGames.length > 0 && (
+                          <section className="space-y-2">
+                            <div className="flex items-center justify-between gap-2 border-b border-white/[0.06] pb-1.5">
+                              <h2 className="text-[11px] font-semibold uppercase tracking-wider text-[#9CA3AC]">
+                                Suggested to Add
+                                <span className="ml-2 font-num font-normal text-[#6E7681]">
+                                  {formatNumber(allSuggestions.length)} offline
+                                </span>
+                              </h2>
+                              <button
+                                type="button"
+                                onClick={() => navigate('suggestions')}
+                                className="text-[11px] text-[#9CA3AC] hover:text-[#F0F2F4] cursor-pointer"
+                              >
+                                Browse all
+                              </button>
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2">
+                              {suggestedNextGames.map((entry) => (
+                                <div
+                                  key={`dash-sug-${entry.title}-${entry.releaseYear}`}
+                                  className="bg-[#1D2023] border border-white/[0.08] hover:border-white/20 rounded-lg px-2.5 py-2 flex items-center justify-between gap-2 transition-colors"
+                                >
+                                  <div className="min-w-0">
+                                    <div className="text-xs font-medium text-[#F0F2F4] truncate">
+                                      {entry.title}
+                                    </div>
+                                    <div className="text-[10px] text-[#6E7681] truncate">
+                                      {entry.developer} ·{' '}
+                                      <span className="font-num">{entry.releaseYear}</span>
+                                    </div>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => openAddFromSuggestion(entry)}
+                                    className="shrink-0 text-[11px] font-medium text-[#7AB0F5] hover:underline cursor-pointer"
+                                  >
+                                    + Add
+                                  </button>
+                                </div>
+                              ))}
+                            </div>
+                          </section>
+                        )}
+                      </div>
+                    </div>
                   )}
                 </div>
               )}

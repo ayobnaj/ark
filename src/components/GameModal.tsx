@@ -1,3 +1,9 @@
+/**
+ * @file src/components/GameModal.tsx
+ * Full create/edit form for `GameRecord` entries. Local image uploads go through `compressImageFile()`.
+ * External metadata Lookup calls `/api/metadata/search` ONLY when the `metadataApis` plugin is
+ * enabled AND the user explicitly clicks Lookup (never automatically on open or typing).
+ */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2, Plus, Search, Star, Trash2, X } from 'lucide-react';
 import {

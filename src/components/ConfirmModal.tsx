@@ -1,3 +1,7 @@
+/**
+ * @file src/components/ConfirmModal.tsx
+ * Reusable dark-mode confirmation dialog replacing native `window.confirm` (blocked in iframes).
+ */
 import { X } from 'lucide-react';
 
 interface ConfirmModalProps {

@@ -1,3 +1,8 @@
+/**
+ * @file src/components/CompareView.tsx
+ * Side-by-side comparison view for any two games in the local archive, rendered inside the
+ * Statistics hub. Uses `gameHoursMap` passed from `App.tsx` to avoid rescanning experiences.
+ */
 import { useEffect, useMemo, useState } from 'react';
 import { ArrowLeftRight } from 'lucide-react';
 import { formatCurrency, formatNumber, STATUS_META } from '../constants';

@@ -1,3 +1,9 @@
+/**
+ * @file src/components/ExperienceModal.tsx
+ * Create/edit modal for play sessions (`ExperienceRecord`).
+ * Defaults new session dates via `localTodayIso()` (local timezone), supports additive duration
+ * presets, and saves on `Ctrl/Cmd+Enter` from the notes textarea.
+ */
 import React, { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import { localTodayIso, uid } from '../constants';

@@ -1,3 +1,8 @@
+/**
+ * @file src/data/famousGames.ts
+ * Static offline game suggestion catalog plus `localStorage` helpers (`ga-custom-suggestions-v1`)
+ * for user-added suggestions. Powers the Suggestions list and Dashboard strip without network calls.
+ */
 export interface FamousGameEntry {
   title: string;
   developer: string;

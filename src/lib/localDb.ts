@@ -1,8 +1,16 @@
 import { CustomListRecord, ExperienceRecord, GameRecord, IpRecord } from '../types';
 
 /**
- * Backward-compatible upgrade of game-archive IndexedDB (v2 -> v3 adds customLists store).
- * Existing v2 stores (games, experiences, ips) and user data are preserved intact.
+ * @file src/lib/localDb.ts
+ * Sole persistence layer for Game Archive using browser IndexedDB (100% offline/local-first).
+ *
+ * Notes for developers & AI assistants:
+ * - Backward-compatible upgrade of `game-archive` IndexedDB (v2 -> v3 adds `customLists` store).
+ *   Never drop existing object stores or bump `DB_VERSION` without preserving v2/v3 data.
+ * - Cascade deletes (`deleteGameCascade`, `bulkDeleteGamesCascade`) remove linked experiences and
+ *   list references inside one atomic readwrite transaction; deleting an IP detaches `game.ipId`.
+ * - `compressImageFile()` downscales user images locally (480x720 cover, 1280x720 banner JPEG)
+ *   to keep offline backups compact and fast on Windows desktops.
  */
 const DB_NAME = 'game-archive';
 const DB_VERSION = 3;

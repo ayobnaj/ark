@@ -1,3 +1,9 @@
+/**
+ * @file src/lib/plugins.ts
+ * Optional feature toggles persisted in `localStorage` (`ga-plugins-v1`), plus last-backup marker.
+ * Both plugins default to `false` so the app stays minimal and strictly offline out of the box.
+ * Enabling `metadataApis` only unlocks manual user-triggered lookup — never background requests.
+ */
 import { PluginState } from '../types';
 
 const PLUGINS_STORAGE_KEY = 'ga-plugins-v1';

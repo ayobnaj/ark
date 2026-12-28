@@ -1,3 +1,7 @@
+/**
+ * @file src/components/IpModal.tsx
+ * Create/edit modal for franchises/IPs (`IpRecord`) with local cover/background compression.
+ */
 import React, { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { uid } from '../constants';
