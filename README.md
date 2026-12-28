@@ -20,8 +20,9 @@ A minimal, offline-first personal video game archive for cataloging titles, owne
 
 | Shortcut | Action |
 | --- | --- |
-| `/` | Focus global search |
-| `Ctrl/Cmd + K` | Open Command Palette (Arrow keys auto-scroll, `Enter` opens, `Esc` closes) |
+| `/ or Ctrl/Cmd + K` | Focus global search |
+| `Ctrl/Cmd + Shift + P` | Open Command Palette (Arrow keys auto-scroll, `Enter` opens, `Esc` closes) |
+| `Alt + N` | Add new game |
 | `[` / `]` | Previous / Next game inside Game Detail View |
 | `Ctrl/Cmd + Enter` | Save inline notes or diary forms |
 | `Esc` | Blur search/fields or close active dialog |

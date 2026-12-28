@@ -66,6 +66,8 @@ interface GameDetailViewProps {
   onToggleListMembership: (listId: string, gameId: string) => void;
   onLogSession: (game: GameRecord) => void;
   onQuickLogHour?: (game: GameRecord) => void;
+  quickLogging?: boolean;
+  quickLogged?: boolean;
   onEditSession: (game: GameRecord, exp: ExperienceRecord) => void;
   onEdit: (game: GameRecord) => void;
   onDuplicate: (game: GameRecord) => void;
@@ -97,6 +99,8 @@ export function GameDetailView({
   onToggleListMembership,
   onLogSession,
   onQuickLogHour,
+  quickLogging = false,
+  quickLogged = false,
   onEditSession,
   onEdit,
   onDuplicate,
@@ -695,11 +699,23 @@ export function GameDetailView({
                 {onQuickLogHour && (
                   <button
                     type="button"
+                    disabled={quickLogging}
                     onClick={() => onQuickLogHour(game)}
                     title="Quick log 1 hour for today"
-                    className="px-2 py-1 rounded text-xs font-num font-semibold bg-[#24282C] hover:bg-[#2C3036] text-[#F0F2F4] border border-white/[0.08] transition-colors cursor-pointer"
+                    className={`inline-flex items-center gap-1 px-2 py-1 rounded text-xs font-num font-semibold border transition-colors cursor-pointer btn-press disabled:opacity-60 ${
+                      quickLogged
+                        ? 'bg-[#1E2E24] border-[#5FB37A]/40 text-[#7AC491]'
+                        : 'bg-[#24282C] hover:bg-[#2C3036] text-[#F0F2F4] border-white/[0.08]'
+                    }`}
                   >
-                    +1h
+                    {quickLogged ? (
+                      <>
+                        <Check className="w-3 h-3" />
+                        +1h
+                      </>
+                    ) : (
+                      '+1h'
+                    )}
                   </button>
                 )}
                 <button
@@ -788,7 +804,11 @@ export function GameDetailView({
 
       {/* Tabs & Content */}
       <div className="max-w-[1160px] mx-auto space-y-4">
-        <div className="flex items-center gap-4 border-b border-white/[0.08] overflow-x-auto">
+        <div
+          role="tablist"
+          aria-label="Game details sections"
+          className="flex items-center gap-4 border-b border-white/[0.08] overflow-x-auto"
+        >
           {(
             [
               { id: 'overview', label: 'Overview', count: 0 },
@@ -803,6 +823,8 @@ export function GameDetailView({
               <button
                 key={item.id}
                 type="button"
+                role="tab"
+                aria-selected={active}
                 onClick={() => setTab(item.id)}
                 className={`relative pb-2 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
                   active ? 'text-[#F0F2F4]' : 'text-[#6E7681] hover:text-[#9CA3AC]'
@@ -1137,9 +1159,15 @@ export function GameDetailView({
 
               {customLists.length > 0 && (
                 <div className="border border-white/[0.08] rounded-md bg-[#1D2023] p-3 space-y-2">
-                  <h2 className="text-[11px] font-semibold text-[#F0F2F4] pb-1 border-b border-white/[0.06]">
-                    Collections
-                  </h2>
+                  <div className="flex items-center justify-between pb-1 border-b border-white/[0.06]">
+                    <h2 className="text-[11px] font-semibold text-[#F0F2F4]">
+                      Collections
+                    </h2>
+                    <span className="text-[10px] font-num text-[#6E7681]">
+                      {customLists.filter((lst) => lst.gameIds.includes(game.id)).length} of{' '}
+                      {customLists.length}
+                    </span>
+                  </div>
                   <div className="flex flex-wrap gap-1.5">
                     {customLists.map((lst) => {
                       const inList = lst.gameIds.includes(game.id);
@@ -1147,8 +1175,9 @@ export function GameDetailView({
                         <button
                           key={lst.id}
                           type="button"
+                          aria-pressed={inList}
                           onClick={() => onToggleListMembership(lst.id, game.id)}
-                          className={`inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] border transition-colors cursor-pointer ${
+                          className={`inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] border transition-colors cursor-pointer btn-press ${
                             inList
                               ? 'bg-[#2C3036] border-[#5B9BF0]/40 text-[#F0F2F4]'
                               : 'bg-[#16181A] border-white/[0.08] text-[#9CA3AC] hover:text-[#F0F2F4] hover:border-white/[0.16]'
@@ -1228,6 +1257,16 @@ export function GameDetailView({
             {dlcFormOpen && (
               <form
                 onSubmit={(e) => void handleSaveDlc(e)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    e.preventDefault();
+                    setDlcFormOpen(false);
+                    setEditingDlcId(null);
+                  } else if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                    e.preventDefault();
+                    e.currentTarget.requestSubmit();
+                  }
+                }}
                 className="border border-white/[0.1] rounded-md bg-[#1D2023] p-3.5 space-y-3"
               >
                 <div className="text-xs font-semibold text-[#F0F2F4]">
@@ -1326,23 +1365,28 @@ export function GameDetailView({
                     className="w-full bg-[#16181A] border border-white/[0.08] rounded px-2.5 py-1.5 text-xs text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#5B9BF0] resize-y"
                   />
                 </div>
-                <div className="flex items-center justify-end gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDlcFormOpen(false);
-                      setEditingDlcId(null);
-                    }}
-                    className="px-3 py-1 rounded text-xs text-[#9CA3AC] hover:text-[#F0F2F4] hover:bg-[#2C3036] cursor-pointer"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    className="px-3.5 py-1 rounded text-xs font-semibold btn-primary cursor-pointer"
-                  >
-                    {editingDlcId ? 'Save' : 'Add'}
-                  </button>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] text-[#6E7681]">
+                    Ctrl+Enter to save · Esc to cancel
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDlcFormOpen(false);
+                        setEditingDlcId(null);
+                      }}
+                      className="px-3 py-1 rounded text-xs text-[#9CA3AC] hover:text-[#F0F2F4] hover:bg-[#2C3036] cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      className="px-3.5 py-1 rounded text-xs font-semibold btn-primary cursor-pointer"
+                    >
+                      {editingDlcId ? 'Save' : 'Add'}
+                    </button>
+                  </div>
                 </div>
               </form>
             )}

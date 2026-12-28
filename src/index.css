@@ -103,6 +103,17 @@
   transform: translateY(-2px);
 }
 
+.btn-press {
+  transition: transform 120ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 150ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 150ms cubic-bezier(0.16, 1, 0.3, 1),
+    color 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.btn-press:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
 @keyframes gaFadeUp {
   from {
     opacity: 0;

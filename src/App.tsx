@@ -261,6 +261,8 @@ interface ToastItem {
   id: string;
   message: string;
   tone: 'info' | 'success' | 'error';
+  actionLabel?: string;
+  onAction?: () => void | Promise<void>;
 }
 
 export default function App() {
@@ -355,21 +357,76 @@ export default function App() {
   const [confirmState, setConfirmState] = useState<ConfirmState | null>(null);
   const [importPrompt, setImportPrompt] = useState<ImportPromptState | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [quickLoggingId, setQuickLoggingId] = useState<string | null>(null);
+  const [quickLoggedId, setQuickLoggedId] = useState<string | null>(null);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const mainScrollRef = useRef<HTMLElement | null>(null);
   const importInputRef = useRef<HTMLInputElement | null>(null);
+  const toastTimersRef = useRef<Map<string, number>>(new Map());
+  const quickLogFeedbackTimerRef = useRef<number | null>(null);
+
+  const dismissToast = useCallback((id: string) => {
+    const timer = toastTimersRef.current.get(id);
+    if (timer != null) {
+      window.clearTimeout(timer);
+      toastTimersRef.current.delete(id);
+    }
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
 
   const showToast = useCallback(
-    (message: string, tone: 'info' | 'success' | 'error' = 'success') => {
+    (
+      message: string,
+      tone: 'info' | 'success' | 'error' = 'success',
+      options?: { actionLabel?: string; onAction?: () => void | Promise<void>; durationMs?: number }
+    ) => {
       const id = uid();
-      setToasts((prev) => [...prev, { id, message, tone }]);
-      window.setTimeout(() => {
+      const duration =
+        options?.durationMs ?? (options?.onAction || tone === 'error' ? 5600 : 3200);
+      setToasts((prev) => {
+        const next = [
+          ...prev,
+          {
+            id,
+            message,
+            tone,
+            actionLabel: options?.actionLabel,
+            onAction: options?.onAction,
+          },
+        ];
+        if (next.length > 3) {
+          const removed = next.slice(0, next.length - 3);
+          for (const item of removed) {
+            const oldTimer = toastTimersRef.current.get(item.id);
+            if (oldTimer != null) {
+              window.clearTimeout(oldTimer);
+              toastTimersRef.current.delete(item.id);
+            }
+          }
+          return next.slice(next.length - 3);
+        }
+        return next;
+      });
+      const timer = window.setTimeout(() => {
+        toastTimersRef.current.delete(id);
         setToasts((prev) => prev.filter((t) => t.id !== id));
-      }, 3200);
+      }, duration);
+      toastTimersRef.current.set(id, timer);
     },
     []
   );
+
+  useEffect(() => {
+    const timers = toastTimersRef.current;
+    return () => {
+      timers.forEach((t) => window.clearTimeout(t));
+      timers.clear();
+      if (quickLogFeedbackTimerRef.current != null) {
+        window.clearTimeout(quickLogFeedbackTimerRef.current);
+      }
+    };
+  }, []);
 
   const refreshStorageEstimate = useCallback(async () => {
     const mb = await estimateStorageMb();
@@ -960,6 +1017,7 @@ export default function App() {
   };
 
   const handleToggleFavorite = async (game: GameRecord) => {
+    const prevGame = game;
     const updated: GameRecord = {
       ...game,
       isFavorite: !game.isFavorite,
@@ -968,10 +1026,25 @@ export default function App() {
     await saveGame(updated);
     setGames((prev) => prev.map((g) => (g.id === updated.id ? updated : g)));
     setContextMenu(null);
-    showToast(updated.isFavorite ? 'Added to Favorites.' : 'Removed from Favorites.');
+    showToast(
+      updated.isFavorite ? 'Added to Favorites.' : 'Removed from Favorites.',
+      'success',
+      {
+        actionLabel: 'Undo',
+        onAction: async () => {
+          await saveGame(prevGame);
+          setGames((prev) => prev.map((g) => (g.id === prevGame.id ? prevGame : g)));
+        },
+      }
+    );
   };
 
   const handleQuickStatus = async (game: GameRecord, nextStatus: GameStatus) => {
+    if (game.status === nextStatus) {
+      setContextMenu(null);
+      return;
+    }
+    const prevGame = game;
     const updated: GameRecord = {
       ...game,
       status: nextStatus,
@@ -980,7 +1053,13 @@ export default function App() {
     await saveGame(updated);
     setGames((prev) => prev.map((g) => (g.id === updated.id ? updated : g)));
     setContextMenu(null);
-    showToast(`Marked as ${STATUS_META[nextStatus].label}.`);
+    showToast(`Marked as ${STATUS_META[nextStatus].label}.`, 'success', {
+      actionLabel: 'Undo',
+      onAction: async () => {
+        await saveGame(prevGame);
+        setGames((prev) => prev.map((g) => (g.id === prevGame.id ? prevGame : g)));
+      },
+    });
   };
 
   const handleCopyTitle = async (title: string) => {
@@ -1009,6 +1088,7 @@ export default function App() {
   const handleUpdateGameExtras = async (gameId: string, patch: Partial<GameRecord>) => {
     const target = gameMap.get(gameId);
     if (!target) return;
+    const prevGame = target;
     const updated: GameRecord = {
       ...target,
       ...patch,
@@ -1017,7 +1097,32 @@ export default function App() {
     await saveGame(updated);
     setGames((prev) => prev.map((g) => (g.id === updated.id ? updated : g)));
     void refreshStorageEstimate();
-    showToast('Entry updated.');
+    const keys = Object.keys(patch);
+    let message = 'Entry updated.';
+    let withUndo = false;
+    if (keys.length === 1 && patch.status !== undefined) {
+      message = `Marked as ${STATUS_META[patch.status].label}.`;
+      withUndo = true;
+    } else if (keys.length === 1 && 'personalScore' in patch) {
+      message =
+        patch.personalScore == null
+          ? 'Score cleared.'
+          : `Score set to ${formatNumber(patch.personalScore, patch.personalScore % 1 === 0 ? 0 : 1)} / 10.`;
+      withUndo = true;
+    }
+    showToast(
+      message,
+      'success',
+      withUndo
+        ? {
+            actionLabel: 'Undo',
+            onAction: async () => {
+              await saveGame(prevGame);
+              setGames((prev) => prev.map((g) => (g.id === prevGame.id ? prevGame : g)));
+            },
+          }
+        : undefined
+    );
   };
 
   const requestDeleteGame = (game: GameRecord) => {
@@ -1331,6 +1436,9 @@ export default function App() {
   };
 
   const handleQuickLogHour = async (game: GameRecord) => {
+    if (quickLoggingId === game.id) return;
+    setQuickLoggingId(game.id);
+    const prevGame = game;
     const now = new Date().toISOString();
     const exp: ExperienceRecord = {
       id: uid(),
@@ -1342,13 +1450,33 @@ export default function App() {
       notes: '',
       createdAt: now,
     };
-    await saveExperience(exp);
-    setExperiences((prev) => [exp, ...prev]);
-    const updatedGame: GameRecord = { ...game, updatedAt: now };
-    await saveGame(updatedGame);
-    setGames((prev) => prev.map((g) => (g.id === updatedGame.id ? updatedGame : g)));
-    void refreshStorageEstimate();
-    showToast(`Logged +1h for ${game.title}.`);
+    try {
+      await saveExperience(exp);
+      setExperiences((prev) => [exp, ...prev]);
+      const updatedGame: GameRecord = { ...game, updatedAt: now };
+      await saveGame(updatedGame);
+      setGames((prev) => prev.map((g) => (g.id === updatedGame.id ? updatedGame : g)));
+      void refreshStorageEstimate();
+      setQuickLoggedId(game.id);
+      if (quickLogFeedbackTimerRef.current != null) {
+        window.clearTimeout(quickLogFeedbackTimerRef.current);
+      }
+      quickLogFeedbackTimerRef.current = window.setTimeout(() => {
+        setQuickLoggedId((curr) => (curr === game.id ? null : curr));
+      }, 1100);
+      showToast(`Logged +1h for ${game.title}.`, 'success', {
+        actionLabel: 'Undo',
+        onAction: async () => {
+          await deleteExperience(exp.id);
+          await saveGame(prevGame);
+          setExperiences((prev) => prev.filter((e) => e.id !== exp.id));
+          setGames((prev) => prev.map((g) => (g.id === prevGame.id ? prevGame : g)));
+          void refreshStorageEstimate();
+        },
+      });
+    } finally {
+      setQuickLoggingId((curr) => (curr === game.id ? null : curr));
+    }
   };
 
   const handleFilterLibrary = (filter: { query?: string; platform?: string }) => {
@@ -1367,10 +1495,23 @@ export default function App() {
   };
 
   const handleDeleteExperience = async (expId: string) => {
+    const removed = experiences.find((e) => e.id === expId);
     await deleteExperience(expId);
     setExperiences((prev) => prev.filter((e) => e.id !== expId));
     void refreshStorageEstimate();
-    showToast('Session deleted.');
+    showToast('Session deleted.', 'success', removed
+      ? {
+          actionLabel: 'Undo',
+          onAction: async () => {
+            await saveExperience(removed);
+            setExperiences((prev) =>
+              prev.some((e) => e.id === removed.id) ? prev : [removed, ...prev]
+            );
+            void refreshStorageEstimate();
+          },
+        }
+      : undefined
+    );
   };
 
   const handleTogglePlugin = (id: keyof PluginState) => {
@@ -1862,7 +2003,7 @@ export default function App() {
                                         onContextMenu={(e) => handleContextMenu(e, g)}
                                         className={`w-full flex items-center gap-2 px-1.5 py-1 rounded text-left transition-colors cursor-pointer ${
                                           isFeatured
-                                            ? 'bg-[#24282C] text-[#F0F2F4]'
+                                            ? 'bg-[#24282C] text-[#F0F2F4] ring-1 ring-inset ring-[#5B9BF0]/30'
                                             : 'text-[#D1D5DB] hover:bg-[#1D2023] hover:text-[#F0F2F4]'
                                         }`}
                                       >
@@ -1913,7 +2054,7 @@ export default function App() {
                                         onContextMenu={(e) => handleContextMenu(e, g)}
                                         className={`w-full flex items-center gap-2 px-1.5 py-1 rounded text-left transition-colors cursor-pointer ${
                                           isFeatured
-                                            ? 'bg-[#24282C] text-[#F0F2F4]'
+                                            ? 'bg-[#24282C] text-[#F0F2F4] ring-1 ring-inset ring-[#5B9BF0]/30'
                                             : 'text-[#9CA3AC] hover:bg-[#1D2023] hover:text-[#F0F2F4]'
                                         }`}
                                       >
@@ -1978,6 +2119,7 @@ export default function App() {
                                   <button
                                     type="button"
                                     onClick={() => navigate('game', { gameId: featuredGame.id })}
+                                    aria-label={`Open ${featuredGame.title}`}
                                     className="hidden sm:block shrink-0 rounded overflow-hidden border border-white/[0.14] hover:border-white/35 transition-colors cursor-pointer"
                                   >
                                     <CoverArt
@@ -2068,11 +2210,23 @@ export default function App() {
                                   </button>
                                   <button
                                     type="button"
+                                    disabled={quickLoggingId === featuredGame.id}
                                     onClick={() => void handleQuickLogHour(featuredGame)}
                                     title="Quick log +1h today"
-                                    className="px-2.5 py-1.5 rounded-md text-xs font-num font-medium bg-[#24282C]/90 hover:bg-[#2C3036] text-[#D1D5DB] border border-white/[0.1] cursor-pointer"
+                                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-num font-medium border transition-colors cursor-pointer btn-press disabled:opacity-60 ${
+                                      quickLoggedId === featuredGame.id
+                                        ? 'bg-[#1E2E24] border-[#5FB37A]/40 text-[#7AC491]'
+                                        : 'bg-[#24282C]/90 hover:bg-[#2C3036] text-[#D1D5DB] border-white/[0.1]'
+                                    }`}
                                   >
-                                    +1h
+                                    {quickLoggedId === featuredGame.id ? (
+                                      <>
+                                        <Check className="w-3 h-3" />
+                                        +1h
+                                      </>
+                                    ) : (
+                                      '+1h'
+                                    )}
                                   </button>
                                 </div>
                               </div>
@@ -2177,7 +2331,7 @@ export default function App() {
                         {/* Steam Shelf 1: Recent Games (Wide Lead Card + Portrait Cards) */}
                         <section className="space-y-2">
                           <div className="flex items-center justify-between border-b border-white/[0.06] pb-1.5">
-                            <h2 className="text-[11px] font-semibold uppercase tracking-wider text-[#9CA3AC]">
+                            <h2 className="text-xs font-semibold text-[#D1D5DB]">
                               Recent Games
                             </h2>
                             <button
@@ -2196,9 +2350,18 @@ export default function App() {
                               return (
                                 <div
                                   key={`lead-${lead.id}`}
+                                  role="button"
+                                  tabIndex={0}
+                                  aria-label={lead.title}
                                   onClick={() => handleOpenGameCard(lead)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter' || e.key === ' ') {
+                                      e.preventDefault();
+                                      handleOpenGameCard(lead);
+                                    }
+                                  }}
                                   onContextMenu={(e) => handleContextMenu(e, lead)}
-                                  className="group relative w-[256px] shrink-0 snap-start cursor-pointer select-none"
+                                  className="group relative w-[256px] shrink-0 snap-start cursor-pointer select-none rounded-md focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#5B9BF0] focus-visible:ring-offset-2 focus-visible:ring-offset-[#16181A]"
                                 >
                                   <div className="relative h-[174px] rounded-md overflow-hidden border border-white/[0.08] group-hover:border-white/25 card-lift bg-[#1D2023]">
                                     {(lead.background || lead.cover) ? (
@@ -2217,7 +2380,7 @@ export default function App() {
                                       />
                                     )}
                                     <div className="absolute inset-0 bg-gradient-to-t from-[#16181A]/90 via-[#16181A]/20 to-transparent" />
-                                    <div className="absolute top-2 right-2 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                                    <div className="absolute top-2 right-2 flex items-center gap-1 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity">
                                       <button
                                         type="button"
                                         onClick={(e) => {
@@ -2294,7 +2457,7 @@ export default function App() {
                         {/* Steam Shelf 2: Favorites */}
                         <section className="space-y-2">
                           <div className="flex items-center justify-between border-b border-white/[0.06] pb-1.5">
-                            <h2 className="text-[11px] font-semibold uppercase tracking-wider text-[#9CA3AC]">
+                            <h2 className="text-xs font-semibold text-[#D1D5DB]">
                               Favorites
                               <span className="ml-2 font-num font-normal text-[#6E7681]">
                                 {formatNumber(favoriteGames.length)}
@@ -2335,7 +2498,7 @@ export default function App() {
                         <div className="grid grid-cols-1 xl:grid-cols-12 gap-3">
                           <section className="xl:col-span-7 space-y-2">
                             <div className="flex items-center justify-between gap-2 border-b border-white/[0.06] pb-1.5">
-                              <h2 className="text-[11px] font-semibold uppercase tracking-wider text-[#9CA3AC]">
+                              <h2 className="text-xs font-semibold text-[#D1D5DB]">
                                 Collections
                                 <span className="ml-2 font-num font-normal text-[#6E7681]">
                                   {formatNumber(customLists.length)}
@@ -2372,12 +2535,15 @@ export default function App() {
                                   const items = lst.gameIds
                                     .map((id) => gameMap.get(id))
                                     .filter((g): g is GameRecord => Boolean(g));
+                                  const doneCount = items.filter(
+                                    (g) => g.status === 'completed'
+                                  ).length;
                                   return (
                                     <button
                                       key={lst.id}
                                       type="button"
                                       onClick={() => navigate('list', { listId: lst.id })}
-                                      className="bg-[#1D2023] border border-white/[0.08] hover:border-white/20 rounded-lg p-2.5 text-left flex items-center gap-2.5 transition-colors cursor-pointer"
+                                      className="bg-[#1D2023] border border-white/[0.08] hover:border-white/20 rounded-lg p-2.5 text-left flex items-center gap-2.5 card-lift transition-colors cursor-pointer"
                                     >
                                       <div className="flex -space-x-2 shrink-0">
                                         {items.slice(0, 3).map((g) => (
@@ -2404,6 +2570,12 @@ export default function App() {
                                         </div>
                                         <div className="text-[10px] text-[#6E7681] truncate">
                                           {lst.isRanked ? 'Ranked' : 'Shelf'}
+                                          {items.length > 0 && doneCount > 0 && (
+                                            <span className="font-num">
+                                              {' · '}
+                                              {doneCount}/{items.length} done
+                                            </span>
+                                          )}
                                           {lst.description ? ` · ${lst.description}` : ''}
                                         </div>
                                       </div>
@@ -2416,7 +2588,7 @@ export default function App() {
 
                           <section className="xl:col-span-5 space-y-2">
                             <div className="flex items-center justify-between border-b border-white/[0.06] pb-1.5">
-                              <h2 className="text-[11px] font-semibold uppercase tracking-wider text-[#9CA3AC]">
+                              <h2 className="text-xs font-semibold text-[#D1D5DB]">
                                 Activity
                               </h2>
                               <button
@@ -2481,7 +2653,7 @@ export default function App() {
                         {suggestedNextGames.length > 0 && (
                           <section className="space-y-2">
                             <div className="flex items-center justify-between gap-2 border-b border-white/[0.06] pb-1.5">
-                              <h2 className="text-[11px] font-semibold uppercase tracking-wider text-[#9CA3AC]">
+                              <h2 className="text-xs font-semibold text-[#D1D5DB]">
                                 Suggested to Add
                                 <span className="ml-2 font-num font-normal text-[#6E7681]">
                                   {formatNumber(allSuggestions.length)} offline
@@ -2533,7 +2705,11 @@ export default function App() {
                 <div className="animate-fade-up space-y-3.5 pb-12 max-w-[1320px] mx-auto">
                   <div className="flex flex-col xl:flex-row xl:items-end justify-between gap-4 border-b border-white/[0.08]">
                     {/* Status Tabs */}
-                    <div className="flex items-center gap-5 overflow-x-auto">
+                    <div
+                      role="tablist"
+                      aria-label="Library status filter"
+                      className="flex items-center gap-5 overflow-x-auto"
+                    >
                       {(
                         [
                           { id: 'all', label: 'All' },
@@ -2548,6 +2724,8 @@ export default function App() {
                           <button
                             key={tab.id}
                             type="button"
+                            role="tab"
+                            aria-selected={active}
                             onClick={() => setStatusFilter(tab.id)}
                             className={`relative pb-3 text-xs font-medium whitespace-nowrap flex items-center gap-1.5 transition-colors cursor-pointer ${
                               active
@@ -2569,6 +2747,14 @@ export default function App() {
 
                     {/* Toolbar Controls */}
                     <div className="flex flex-wrap items-center gap-2 pb-2.5 shrink-0">
+                      {(activeFilterCount > 0 ||
+                        searchQuery.trim() !== '' ||
+                        statusFilter !== 'all') &&
+                        games.length > 0 && (
+                          <span className="text-[11px] font-num text-[#6E7681] pr-1 whitespace-nowrap">
+                            {formatNumber(libraryGames.length)} of {formatNumber(games.length)}
+                          </span>
+                        )}
                       <button
                         type="button"
                         aria-pressed={showFilters}
@@ -2758,6 +2944,81 @@ export default function App() {
                       )}
                     </div>
                   )}
+
+                  {/* Active Filter Summary (when drawer is closed) */}
+                  {!showFilters &&
+                    (activeFilterCount > 0 || searchQuery.trim() !== '') && (
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 px-0.5 text-[11px] text-[#9CA3AC] animate-fade-up">
+                        <span className="text-[#6E7681]">Active filters:</span>
+                        {searchQuery.trim() !== '' && (
+                          <button
+                            type="button"
+                            onClick={() => setSearchQuery('')}
+                            className="inline-flex items-center gap-1 text-[#D1D5DB] hover:text-white bg-[#1D2023] border border-white/[0.08] hover:border-white/20 rounded px-2 py-0.5 cursor-pointer"
+                          >
+                            <span className="truncate max-w-[160px]">
+                              Search: {searchQuery.trim()}
+                            </span>
+                            <X className="w-3 h-3 text-[#6E7681]" />
+                          </button>
+                        )}
+                        {platformFilter !== 'all' && (
+                          <button
+                            type="button"
+                            onClick={() => setPlatformFilter('all')}
+                            className="inline-flex items-center gap-1 text-[#D1D5DB] hover:text-white bg-[#1D2023] border border-white/[0.08] hover:border-white/20 rounded px-2 py-0.5 cursor-pointer"
+                          >
+                            <span>Platform: {platformFilter}</span>
+                            <X className="w-3 h-3 text-[#6E7681]" />
+                          </button>
+                        )}
+                        {formatFilter !== 'all' && (
+                          <button
+                            type="button"
+                            onClick={() => setFormatFilter('all')}
+                            className="inline-flex items-center gap-1 text-[#D1D5DB] hover:text-white bg-[#1D2023] border border-white/[0.08] hover:border-white/20 rounded px-2 py-0.5 cursor-pointer"
+                          >
+                            <span>Format: {formatFilter}</span>
+                            <X className="w-3 h-3 text-[#6E7681]" />
+                          </button>
+                        )}
+                        {tagFilter !== 'all' && (
+                          <button
+                            type="button"
+                            onClick={() => setTagFilter('all')}
+                            className="inline-flex items-center gap-1 text-[#D1D5DB] hover:text-white bg-[#1D2023] border border-white/[0.08] hover:border-white/20 rounded px-2 py-0.5 cursor-pointer"
+                          >
+                            <span>Tag: {tagFilter}</span>
+                            <X className="w-3 h-3 text-[#6E7681]" />
+                          </button>
+                        )}
+                        {archiveCheckFilter !== 'all' && (
+                          <button
+                            type="button"
+                            onClick={() => setArchiveCheckFilter('all')}
+                            className="inline-flex items-center gap-1 text-[#D1D5DB] hover:text-white bg-[#1D2023] border border-white/[0.08] hover:border-white/20 rounded px-2 py-0.5 cursor-pointer"
+                          >
+                            <span>
+                              Check: {archiveCheckFilter.replace('-', ' ')}
+                            </span>
+                            <X className="w-3 h-3 text-[#6E7681]" />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSearchQuery('');
+                            setPlatformFilter('all');
+                            setFormatFilter('all');
+                            setTagFilter('all');
+                            setArchiveCheckFilter('all');
+                          }}
+                          className="text-[#7AB0F5] hover:underline ml-1 cursor-pointer whitespace-nowrap"
+                        >
+                          Reset all
+                        </button>
+                      </div>
+                    )}
 
                   {/* Alphabet Jump Bar */}
                   {alphaMode && alphaGroups.length > 1 && (
@@ -5140,6 +5401,8 @@ export default function App() {
                       }
                       onLogSession={openLogSession}
                       onQuickLogHour={(g) => void handleQuickLogHour(g)}
+                      quickLogging={quickLoggingId === selectedGame.id}
+                      quickLogged={quickLoggedId === selectedGame.id}
                       onEditSession={openEditSession}
                       onEdit={openEditGame}
                       onDuplicate={(g) => void handleDuplicateGame(g)}
@@ -5227,21 +5490,26 @@ export default function App() {
           </button>
           <div className="my-1 border-t border-white/[0.08]" />
           <div className="px-3 py-1 text-[10px] text-[#6E7681]">Set Status</div>
-          {STATUS_ORDER.map((s) => (
-            <button
-              key={s}
-              type="button"
-              role="menuitem"
-              onClick={() => void handleQuickStatus(contextMenu.game, s)}
-              className={`w-full text-left px-3 py-1.5 rounded hover:bg-[#2C3036] cursor-pointer ${
-                contextMenu.game.status === s
-                  ? `${STATUS_META[s].textClass} font-medium`
-                  : 'text-[#9CA3AC] hover:text-[#F0F2F4]'
-              }`}
-            >
-              {STATUS_META[s].label}
-            </button>
-          ))}
+          {STATUS_ORDER.map((s) => {
+            const isCurrent = contextMenu.game.status === s;
+            return (
+              <button
+                key={s}
+                type="button"
+                role="menuitemradio"
+                aria-checked={isCurrent}
+                onClick={() => void handleQuickStatus(contextMenu.game, s)}
+                className={`w-full flex items-center justify-between gap-2 text-left px-3 py-1.5 rounded hover:bg-[#2C3036] cursor-pointer ${
+                  isCurrent
+                    ? `${STATUS_META[s].textClass} font-medium`
+                    : 'text-[#9CA3AC] hover:text-[#F0F2F4]'
+                }`}
+              >
+                <span>{STATUS_META[s].label}</span>
+                {isCurrent && <Check className="w-3 h-3 shrink-0" />}
+              </button>
+            );
+          })}
           {customLists.length > 0 && (
             <>
               <div className="my-1 border-t border-white/[0.08]" />
@@ -5502,6 +5770,9 @@ export default function App() {
       {/* Keyboard Shortcuts Cheat Sheet */}
       {shortcutsOpen && (
         <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="shortcuts-title"
           className="fixed inset-0 z-[70] flex items-center justify-center bg-black/70 p-4"
           onClick={(e) => {
             if (e.target === e.currentTarget) setShortcutsOpen(false);
@@ -5509,7 +5780,9 @@ export default function App() {
         >
           <div className="w-full max-w-sm bg-[#1D2023] border border-white/[0.1] rounded-lg shadow-2xl overflow-hidden animate-modal-in">
             <div className="flex items-center justify-between px-5 py-3.5 border-b border-white/[0.08]">
-              <h2 className="text-sm font-semibold text-[#F0F2F4]">Keyboard Shortcuts</h2>
+              <h2 id="shortcuts-title" className="text-sm font-semibold text-[#F0F2F4]">
+                Keyboard Shortcuts
+              </h2>
               <button
                 type="button"
                 onClick={() => setShortcutsOpen(false)}
@@ -5552,17 +5825,43 @@ export default function App() {
 
       {/* Toasts */}
       {toasts.length > 0 && (
-        <div className="fixed bottom-4 right-4 z-[80] flex flex-col gap-2 pointer-events-none">
+        <div
+          aria-live="polite"
+          aria-atomic="false"
+          className="fixed bottom-4 right-4 z-[80] flex flex-col items-end gap-2 pointer-events-none max-w-[calc(100vw-2rem)]"
+        >
           {toasts.map((t) => (
             <div
               key={t.id}
-              className={`px-4 py-2 rounded-md border text-xs font-medium shadow-xl animate-fade-up ${
+              role="status"
+              className={`pointer-events-auto flex items-center gap-2.5 pl-3.5 pr-2 py-2 rounded-md border text-xs font-medium shadow-xl animate-fade-up ${
                 t.tone === 'error'
                   ? 'bg-[#2A1D1D] border-[#D96B6B]/40 text-[#E89B9B]'
-                  : 'bg-[#1D2023] border-white/[0.12] text-[#F0F2F4]'
+                  : 'bg-[#1D2023] border-white/[0.14] text-[#F0F2F4]'
               }`}
             >
-              {t.message}
+              <span className="leading-snug">{t.message}</span>
+              {t.actionLabel && t.onAction && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const fn = t.onAction;
+                    dismissToast(t.id);
+                    if (fn) void fn();
+                  }}
+                  className="px-2 py-0.5 rounded text-[11px] font-semibold text-[#7AB0F5] hover:bg-[#5B9BF0]/15 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  {t.actionLabel}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => dismissToast(t.id)}
+                aria-label="Dismiss notification"
+                className="p-0.5 rounded text-[#6E7681] hover:text-[#F0F2F4] transition-colors cursor-pointer shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
             </div>
           ))}
         </div>
@@ -5840,6 +6139,7 @@ const GameListRow = memo(function GameListRow({
               onEditGame(game);
             }}
             title="Edit"
+            aria-label={`Edit ${game.title}`}
             className="p-1.5 rounded text-[#6E7681] hover:text-[#F0F2F4] hover:bg-[#2C3036] cursor-pointer"
           >
             <Edit3 className="w-3.5 h-3.5" />
@@ -5851,6 +6151,7 @@ const GameListRow = memo(function GameListRow({
               onContextMenuGame(e, game);
             }}
             title="More"
+            aria-label={`More actions for ${game.title}`}
             className="p-1.5 rounded text-[#6E7681] hover:text-[#F0F2F4] hover:bg-[#2C3036] cursor-pointer"
           >
             <MoreHorizontal className="w-3.5 h-3.5" />
