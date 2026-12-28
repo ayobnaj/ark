@@ -4466,7 +4466,8 @@ export default function App() {
                       return (
                         entry.title.toLowerCase().includes(q) ||
                         entry.developer.toLowerCase().includes(q) ||
-                        String(entry.releaseYear).includes(q)
+                        String(entry.releaseYear).includes(q) ||
+                        (entry.aliases?.some((a) => a.toLowerCase().includes(q)) ?? false)
                       );
                     });
                     const visible = filtered.slice(0, suggestionsVisibleCount);
@@ -4578,7 +4579,7 @@ export default function App() {
                                 setFamousListQuery(e.target.value);
                                 setSuggestionsVisibleCount(40);
                               }}
-                              placeholder="Search title, developer, or year..."
+                              placeholder="Search title, alias (e.g. GTA, BG3), developer, or year..."
                               className="w-full bg-[#1D2023] border border-white/[0.08] rounded-md pl-8 pr-3 py-1.5 text-xs text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#5B9BF0]"
                             />
                           </div>
@@ -4652,6 +4653,11 @@ export default function App() {
                                       >
                                         <td className="py-2.5 px-4 text-[#F0F2F4] font-medium">
                                           {entry.title}
+                                          {entry.aliases && entry.aliases.length > 0 && (
+                                            <span className="ml-2 text-[11px] font-normal text-[#6E7681]">
+                                              {entry.aliases.slice(0, 2).join(', ')}
+                                            </span>
+                                          )}
                                         </td>
                                         <td className="py-2.5 px-4 text-[#9CA3AC]">
                                           {entry.developer}

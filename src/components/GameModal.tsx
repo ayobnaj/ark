@@ -253,9 +253,11 @@ export function GameModal({
       const t = item.title.toLowerCase();
       const d = item.developer.toLowerCase();
       const y = String(item.releaseYear);
-      if (t.startsWith(q)) {
+      const aliasPrefix = item.aliases?.some((a) => a.toLowerCase().startsWith(q)) ?? false;
+      const aliasMatch = item.aliases?.some((a) => a.toLowerCase().includes(q)) ?? false;
+      if (t.startsWith(q) || aliasPrefix) {
         prefix.push(item);
-      } else if (t.includes(q) || d.includes(q) || y.includes(q)) {
+      } else if (t.includes(q) || d.includes(q) || y.includes(q) || aliasMatch) {
         contains.push(item);
       }
     }
@@ -781,6 +783,11 @@ export function GameModal({
                             <div className="min-w-0">
                               <div className="text-xs font-medium text-[#F0F2F4] truncate">
                                 {entry.title}
+                                {entry.aliases && entry.aliases.length > 0 && (
+                                  <span className="ml-1.5 text-[10px] font-normal text-[#6E7681]">
+                                    {entry.aliases.slice(0, 2).join(', ')}
+                                  </span>
+                                )}
                               </div>
                               <div className="text-[11px] text-[#6E7681] truncate">
                                 {entry.developer}
