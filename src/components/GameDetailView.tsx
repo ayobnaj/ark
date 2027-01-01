@@ -23,8 +23,10 @@ import {
   Edit3,
   ExternalLink,
   FolderArchive,
+  Loader2,
   MoreHorizontal,
   Plus,
+  RefreshCw,
   Star,
   Trash2,
 } from 'lucide-react';
@@ -77,6 +79,8 @@ interface GameDetailViewProps {
   onUpdateGameExtras: (gameId: string, patch: Partial<GameRecord>) => Promise<void>;
   onFilterLibrary?: (filter: { query?: string; platform?: string }) => void;
   onCopySummary?: (summary: string) => void;
+  onCompleteInfo?: (game: GameRecord) => void;
+  completingInfo?: boolean;
   timeEstimatesEnabled?: boolean;
 }
 
@@ -110,6 +114,8 @@ export function GameDetailView({
   onUpdateGameExtras,
   onFilterLibrary,
   onCopySummary,
+  onCompleteInfo,
+  completingInfo = false,
   timeEstimatesEnabled = false,
 }: GameDetailViewProps) {
   const [tab, setTab] = useState<GameDetailTab>('overview');
@@ -297,6 +303,14 @@ export function GameDetailView({
         game.timeEstimate.extrasHours != null ||
         game.timeEstimate.completionistHours != null)
   );
+
+  const missingKeyInfo =
+    !game.cover ||
+    !game.background ||
+    !game.publisher?.trim() ||
+    game.releaseYear == null ||
+    game.genres.length === 0 ||
+    !game.notes?.trim();
 
   const catalogRows = useMemo(() => {
     const rows: Array<{ label: string; value: string; onClick?: () => void }> = [];
@@ -742,6 +756,22 @@ export function GameDetailView({
                   <Edit3 className="w-3 h-3" />
                   Edit
                 </button>
+                {onCompleteInfo && missingKeyInfo && (
+                  <button
+                    type="button"
+                    disabled={completingInfo}
+                    onClick={() => onCompleteInfo(game)}
+                    title="Fetch missing cover, publisher, genres, year, and summary online"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs font-medium bg-[#24282C] hover:bg-[#2C3036] text-[#7AB0F5] border border-white/[0.08] transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    {completingInfo ? (
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                    ) : (
+                      <RefreshCw className="w-3 h-3" />
+                    )}
+                    <span>{completingInfo ? 'Completing...' : 'Complete Info'}</span>
+                  </button>
+                )}
 
                 <div ref={menuRef} className="relative">
                   <button
@@ -759,6 +789,21 @@ export function GameDetailView({
                       role="menu"
                       className="absolute left-0 sm:left-auto sm:right-0 top-full mt-1 z-30 w-40 rounded-md border border-white/[0.1] bg-[#1F2226] py-1 shadow-xl"
                     >
+                      {onCompleteInfo && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          disabled={completingInfo}
+                          onClick={() => {
+                            setMenuOpen(false);
+                            onCompleteInfo(game);
+                          }}
+                          className="w-full flex items-center gap-2 px-3 py-1.5 text-left text-xs text-[#D1D5DB] hover:bg-[#2C3036] hover:text-[#F0F2F4] cursor-pointer disabled:opacity-50"
+                        >
+                          <RefreshCw className={`w-3.5 h-3.5 text-[#7AB0F5] ${completingInfo ? 'animate-spin' : ''}`} />
+                          {completingInfo ? 'Completing...' : 'Complete info'}
+                        </button>
+                      )}
                       <button
                         type="button"
                         role="menuitem"

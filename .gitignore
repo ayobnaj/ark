@@ -8,3 +8,8 @@ server.js
 *.log
 .env*
 !.env.example
+desktop/dist/
+desktop/node_modules/
+desktop/release/
+desktop/server.mjs
+desktop/icon.ico

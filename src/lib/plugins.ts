@@ -14,7 +14,7 @@ export const DEFAULT_PLUGINS: PluginState = {
   metadataApis: false,
 };
 
-export interface PluginDefinition {
+interface PluginDefinition {
   id: keyof PluginState;
   name: string;
   description: string;

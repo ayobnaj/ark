@@ -780,7 +780,18 @@ async function fetchSteamDetails(appId: string): Promise<LookupResult | null> {
   };
 }
 
-async function createServer() {
+export interface StartServerOptions {
+  port?: number;
+  host?: string;
+  distDir?: string;
+  staticOnly?: boolean;
+}
+
+export async function startServer(options: StartServerOptions = {}) {
+  const port = options.port ?? PORT;
+  const host = options.host ?? '0.0.0.0';
+  const distDirOverride = options.distDir;
+  const staticOnly = Boolean(options.staticOnly);
   const app = express();
   app.use(express.json({ limit: '1mb' }));
 
@@ -936,10 +947,12 @@ async function createServer() {
     res.status(404).json({ error: 'API endpoint not found.' });
   });
 
-  const distDir = path.resolve(__dirname, 'dist');
+  const distDir = distDirOverride ?? path.resolve(__dirname, 'dist');
   const rootTemplatePath = path.resolve(__dirname, 'index.html');
   const serveStaticDist =
-    isProduction || (!fs.existsSync(rootTemplatePath) && fs.existsSync(path.join(distDir, 'index.html')));
+    staticOnly ||
+    isProduction ||
+    (!fs.existsSync(rootTemplatePath) && fs.existsSync(path.join(distDir, 'index.html')));
 
   if (serveStaticDist) {
     app.use(express.static(distDir));
@@ -989,9 +1002,21 @@ async function createServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Game Archive server running on http://localhost:${PORT}`);
+  return new Promise<{
+    server: ReturnType<typeof app.listen>;
+    port: number;
+  }>((resolve, reject) => {
+    const server = app.listen(port, host, () => {
+      const addr = server.address();
+      const boundPort = typeof addr === 'object' && addr ? addr.port : port;
+      const displayHost = host === '0.0.0.0' ? 'localhost' : host;
+      console.log(`Game Archive server running on http://${displayHost}:${boundPort}`);
+      resolve({ server, port: boundPort });
+    });
+    server.on('error', reject);
   });
 }
 
-void createServer();
+if (process.env.GAME_ARCHIVE_SKIP_AUTOSTART !== '1') {
+  void startServer();
+}

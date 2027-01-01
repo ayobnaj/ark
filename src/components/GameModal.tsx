@@ -5,7 +5,7 @@
  * enabled AND the user explicitly clicks Lookup (never automatically on open or typing).
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Loader2, Plus, Search, Star, Trash2, X } from 'lucide-react';
+import { Loader2, Plus, RefreshCw, Search, Star, Trash2, X } from 'lucide-react';
 import {
   COMMON_PLATFORMS,
   COMMON_REGIONS,
@@ -19,8 +19,16 @@ import {
   STATUS_ORDER,
   uid,
 } from '../constants';
-import { FAMOUS_GAMES, FamousGameEntry } from '../data/famousGames';
+import {
+  type FamousGameEntry,
+  getCachedFamousGames,
+  loadFamousGames,
+} from '../lib/suggestions';
 import { compressImageFile } from '../lib/localDb';
+import {
+  type LookupResult,
+  searchAndEnrichMetadata,
+} from '../lib/metadataComplete';
 import {
   CompletionType,
   GameRecord,
@@ -39,7 +47,6 @@ interface GameModalProps {
   presetSuggestion?: FamousGameEntry | null;
   suggestionsList?: FamousGameEntry[];
   existingTitles?: Set<string>;
-  metadataApisEnabled?: boolean;
   timeEstimatesEnabled?: boolean;
   onClose: () => void;
   onSave: (game: GameRecord, newIp?: IpRecord | null, keepOpen?: boolean) => Promise<void>;
@@ -53,9 +60,8 @@ export function GameModal({
   ips,
   presetIpId = null,
   presetSuggestion = null,
-  suggestionsList = FAMOUS_GAMES,
+  suggestionsList = [],
   existingTitles,
-  metadataApisEnabled = false,
   timeEstimatesEnabled = false,
   onClose,
   onSave,
@@ -110,35 +116,18 @@ export function GameModal({
 
   // Offline suggestions from the bundled 100 famous games list
   const [suggestionsOpen, setSuggestionsOpen] = useState(false);
+  const [fallbackCatalog, setFallbackCatalog] = useState<FamousGameEntry[]>(getCachedFamousGames);
 
-  // Manual free-API metadata lookup (strictly user-initiated)
+  // Manual free-API metadata completion & lookup (strictly user-initiated)
   const [lookupOpen, setLookupOpen] = useState(false);
   const [lookupLoading, setLookupLoading] = useState(false);
+  const [completingInfo, setCompletingInfo] = useState(false);
+  const [completeMessage, setCompleteMessage] = useState('');
   const [lookupSource, setLookupSource] = useState<string>('all');
   const [configuredKeySources, setConfiguredKeySources] = useState<string[]>([]);
   const [lookupError, setLookupError] = useState('');
   const [lookupOverwrite, setLookupOverwrite] = useState(false);
-  const [lookupResults, setLookupResults] = useState<
-    Array<{
-      id: string;
-      source: string;
-      title: string;
-      releaseYear: number | null;
-      developer: string;
-      publisher: string;
-      platforms: string[];
-      genres: string[];
-      language: string;
-      storefront: string;
-      cover: string;
-      background: string;
-      summary: string;
-      linkLabel: string;
-      linkUrl: string;
-      steamAppId?: string;
-      needsSteamEnrich?: boolean;
-    }>
-  >([]);
+  const [lookupResults, setLookupResults] = useState<LookupResult[]>([]);
   const [applyingId, setApplyingId] = useState<string | null>(null);
 
   const titleRef = useRef<HTMLInputElement | null>(null);
@@ -159,6 +148,8 @@ export function GameModal({
     setLookupResults([]);
     setLookupError('');
     setLookupLoading(false);
+    setCompletingInfo(false);
+    setCompleteMessage('');
     setApplyingId(null);
     statusCheckedRef.current = false;
     if (game) {
@@ -237,9 +228,20 @@ export function GameModal({
     window.setTimeout(() => titleRef.current?.focus(), 60);
   }, [isOpen, game, presetIpId, presetSuggestion]);
 
+  useEffect(() => {
+    if (!isOpen || isEdit || suggestionsList.length > 0 || fallbackCatalog.length > 0) return;
+    let cancelled = false;
+    void loadFamousGames().then((list) => {
+      if (!cancelled && list.length > 0) setFallbackCatalog(list);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, isEdit, suggestionsList.length, fallbackCatalog.length]);
+
   const titleSuggestions = useMemo(() => {
     if (isEdit) return [];
-    const source = suggestionsList.length > 0 ? suggestionsList : FAMOUS_GAMES;
+    const source = suggestionsList.length > 0 ? suggestionsList : fallbackCatalog;
     const q = title.trim().toLowerCase();
     if (!q) {
       const notAdded = source.filter(
@@ -282,6 +284,112 @@ export function GameModal({
     );
   };
 
+  const handleCompleteInfo = async () => {
+    const q = title.trim();
+    if (q.length < 2) {
+      setCompleteMessage('Enter a game title first (at least 2 characters).');
+      return;
+    }
+    setSuggestionsOpen(false);
+    setCompletingInfo(true);
+    setCompleteMessage('');
+    setLookupError('');
+    try {
+      const parsedYear = releaseYear.trim() ? Number(releaseYear.trim()) : undefined;
+      const resp = await searchAndEnrichMetadata(q, {
+        source: 'all',
+        knownYear: parsedYear && Number.isFinite(parsedYear) ? parsedYear : undefined,
+        suggestions: suggestionsList,
+      });
+      setLookupResults(resp.results);
+      if (!resp.merged) {
+        if (resp.results.length > 0) {
+          setLookupOpen(true);
+          setCompleteMessage('Multiple possible matches — pick one below.');
+        } else {
+          setCompleteMessage(
+            resp.warnings.length > 0
+              ? `No match found (${resp.warnings.join(', ')}).`
+              : 'No matching game info found online.'
+          );
+        }
+        return;
+      }
+
+      const m = resp.merged;
+      const ow = lookupOverwrite;
+      const filled: string[] = [];
+
+      if (resp.resolvedTitle && resp.resolvedTitle.toLowerCase() !== q.toLowerCase() && (ow || !title.trim())) {
+        setTitle(resp.resolvedTitle);
+        filled.push('title');
+      } else if (m.title && ow) {
+        setTitle(m.title);
+        filled.push('title');
+      }
+      if (m.cover && (ow || !cover)) {
+        setCover(m.cover);
+        setCoverUrlInput(m.cover);
+        filled.push('cover');
+      }
+      if (m.background && (ow || !background)) {
+        setBackground(m.background);
+        filled.push('background');
+      }
+      if (m.releaseYear != null && (ow || !releaseYear.trim())) {
+        setReleaseYear(String(m.releaseYear));
+        filled.push('year');
+      }
+      if (m.developer && (ow || !developer.trim())) {
+        setDeveloper(m.developer);
+        filled.push('developer');
+      }
+      if (m.publisher && (ow || !publisher.trim())) {
+        setPublisher(m.publisher);
+        filled.push('publisher');
+      }
+      if (m.genres.length > 0 && (ow || !genresText.trim())) {
+        setGenresText(m.genres.join(', '));
+        filled.push('genres');
+      }
+      if (m.platforms.length > 0 && (ow || platforms.length === 0)) {
+        setPlatforms(m.platforms);
+        filled.push('platforms');
+      }
+      if (m.language && (ow || !language.trim())) {
+        setLanguage(m.language);
+        filled.push('language');
+      }
+      if (m.storefront && (ow || !storefront.trim())) {
+        setStorefront(m.storefront);
+        filled.push('storefront');
+      }
+      if (m.summary && (ow || !notes.trim())) {
+        setNotes(m.summary);
+        filled.push('summary');
+      }
+      if (m.links.length > 0) {
+        const existingUrls = new Set(links.map((l) => l.url));
+        const additions = m.links.filter((l) => !existingUrls.has(l.url));
+        if (additions.length > 0 && (ow || links.length === 0)) {
+          setLinks((prev) => (ow ? m.links : [...prev, ...additions]));
+          filled.push('links');
+        }
+      }
+
+      if (filled.length > 0) {
+        const srcText = m.sources.length > 0 ? ` (${m.sources.join(', ')})` : '';
+        setCompleteMessage(`Filled ${filled.join(', ')}${srcText}.`);
+      } else {
+        setCompleteMessage('All available fields are already filled.');
+      }
+    } catch {
+      setCompleteMessage('Offline or lookup service unavailable. Continue manually anytime.');
+    } finally {
+      setCompletingInfo(false);
+    }
+  };
+
   const handleLookup = async () => {
     const q = title.trim();
     if (q.length < 2) {
@@ -294,6 +402,7 @@ export function GameModal({
     setSuggestionsOpen(false);
     setLookupLoading(true);
     setLookupError('');
+    setCompleteMessage('');
     setLookupResults([]);
     if (!statusCheckedRef.current) {
       statusCheckedRef.current = true;
@@ -305,22 +414,17 @@ export function GameModal({
         .catch(() => {});
     }
     try {
-      const res = await fetch(
-        `/api/metadata/search?q=${encodeURIComponent(q)}&source=${encodeURIComponent(lookupSource)}`
-      );
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status}`);
-      }
-      const data = (await res.json()) as {
-        results?: typeof lookupResults;
-        warnings?: string[];
-      };
-      const items = Array.isArray(data.results) ? data.results : [];
-      setLookupResults(items);
-      if (items.length === 0) {
+      const parsedYear = releaseYear.trim() ? Number(releaseYear.trim()) : undefined;
+      const resp = await searchAndEnrichMetadata(q, {
+        source: lookupSource,
+        knownYear: parsedYear && Number.isFinite(parsedYear) ? parsedYear : undefined,
+        suggestions: suggestionsList,
+      });
+      setLookupResults(resp.results);
+      if (resp.results.length === 0) {
         setLookupError(
-          data.warnings && data.warnings.length > 0
-            ? `No matches found (${data.warnings.join(', ')}).`
+          resp.warnings.length > 0
+            ? `No matches found (${resp.warnings.join(', ')}).`
             : 'No matches found across free public APIs.'
         );
       }
@@ -715,21 +819,39 @@ export function GameModal({
                         </span>
                       </button>
                     )}
-                    {metadataApisEnabled && (
-                      <button
-                        type="button"
-                        onClick={() => void handleLookup()}
-                        disabled={lookupLoading}
-                        className="inline-flex items-center gap-1 text-[11px] font-medium text-[#9CA3AC] hover:text-[#F0F2F4] cursor-pointer disabled:opacity-50"
-                      >
-                        {lookupLoading ? (
-                          <Loader2 className="w-3 h-3 animate-spin" />
-                        ) : (
-                          <Search className="w-3 h-3" />
-                        )}
-                        <span>Lookup Metadata (Plugin)</span>
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => void handleCompleteInfo()}
+                      disabled={completingInfo || lookupLoading}
+                      title="Fetch and fill missing info from free game databases (manual click only)"
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-[#7AB0F5] hover:text-[#9AC5F8] cursor-pointer disabled:opacity-50"
+                    >
+                      {completingInfo ? (
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                      ) : (
+                        <RefreshCw className="w-3 h-3" />
+                      )}
+                      <span>{completingInfo ? 'Completing...' : 'Complete Info'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (lookupOpen) {
+                          setLookupOpen(false);
+                        } else {
+                          void handleLookup();
+                        }
+                      }}
+                      disabled={lookupLoading || completingInfo}
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-[#9CA3AC] hover:text-[#F0F2F4] cursor-pointer disabled:opacity-50"
+                    >
+                      {lookupLoading ? (
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                      ) : (
+                        <Search className="w-3 h-3" />
+                      )}
+                      <span>Lookup</span>
+                    </button>
                   </div>
                 </div>
                 <input
@@ -750,9 +872,23 @@ export function GameModal({
                       setSuggestionsOpen(false);
                     }
                   }}
-                  placeholder="e.g. Elden Ring"
+                  placeholder="e.g. Elden Ring or BG3"
                   className="w-full bg-[#16181A] border border-white/[0.08] rounded-md px-3 py-2 text-sm text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#5B9BF0]"
                 />
+                {completeMessage && (
+                  <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-[#9CA3AC]">
+                    <span>{completeMessage}</span>
+                    {lookupResults.length > 1 && !lookupOpen && (
+                      <button
+                        type="button"
+                        onClick={() => setLookupOpen(true)}
+                        className="text-[#7AB0F5] hover:underline shrink-0 cursor-pointer"
+                      >
+                        Pick another
+                      </button>
+                    )}
+                  </div>
+                )}
 
                 {!isEdit && suggestionsOpen && titleSuggestions.length > 0 && (
                   <div className="mt-2 rounded-md bg-[#16181A] border border-white/[0.1] overflow-hidden">
@@ -808,7 +944,7 @@ export function GameModal({
                   </div>
                 )}
 
-                {metadataApisEnabled && lookupOpen && (
+                {lookupOpen && (
                   <div className="mt-2.5 p-3 rounded-md bg-[#16181A] border border-white/[0.1] space-y-2.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2">

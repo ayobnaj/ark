@@ -72,11 +72,15 @@ import {
 import { ConfirmModal } from './components/ConfirmModal';
 import { CoverArt } from './components/CoverArt';
 import {
-  FAMOUS_GAMES,
-  FamousGameEntry,
+  type FamousGameEntry,
   loadCustomSuggestions,
+  loadFamousGames,
   saveCustomSuggestions,
-} from './data/famousGames';
+} from './lib/suggestions';
+import {
+  buildGameFillPatch,
+  searchAndEnrichMetadata,
+} from './lib/metadataComplete';
 
 const BulkImportModal = lazy(() =>
   import('./components/BulkImportModal').then((m) => ({ default: m.BulkImportModal }))
@@ -336,6 +340,7 @@ export default function App() {
   const [famousListQuery, setFamousListQuery] = useState('');
   const [customSuggestions, setCustomSuggestions] =
     useState<FamousGameEntry[]>(loadCustomSuggestions);
+  const [famousCatalog, setFamousCatalog] = useState<FamousGameEntry[]>([]);
   const [suggestionFilter, setSuggestionFilter] = useState<'all' | 'missing' | 'added'>('all');
   const [suggestionsExpandedView, setSuggestionsExpandedView] = useState(false);
   const [suggestionsVisibleCount, setSuggestionsVisibleCount] = useState(40);
@@ -358,6 +363,7 @@ export default function App() {
   const [importPrompt, setImportPrompt] = useState<ImportPromptState | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [quickLoggingId, setQuickLoggingId] = useState<string | null>(null);
+  const [completingGameId, setCompletingGameId] = useState<string | null>(null);
   const [quickLoggedId, setQuickLoggedId] = useState<string | null>(null);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -745,17 +751,29 @@ export default function App() {
     return set;
   }, [customSuggestions]);
 
+  useEffect(() => {
+    if (famousCatalog.length > 0) return;
+    if (route !== 'suggestions' && route !== 'dashboard' && !gameModalOpen) return;
+    let cancelled = false;
+    void loadFamousGames().then((list) => {
+      if (!cancelled && list.length > 0) setFamousCatalog(list);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [route, gameModalOpen, famousCatalog.length]);
+
   const allSuggestions = useMemo(() => {
     const seen = new Set<string>();
     const out: FamousGameEntry[] = [];
-    for (const entry of [...customSuggestions, ...FAMOUS_GAMES]) {
+    for (const entry of [...customSuggestions, ...famousCatalog]) {
       const key = `${entry.title.trim().toLowerCase()}|${entry.releaseYear}`;
       if (seen.has(key)) continue;
       seen.add(key);
       out.push(entry);
     }
     return out;
-  }, [customSuggestions]);
+  }, [customSuggestions, famousCatalog]);
 
   const suggestedNextGames = useMemo(
     () =>
@@ -1123,6 +1141,52 @@ export default function App() {
           }
         : undefined
     );
+  };
+
+  const handleCompleteGameInfo = async (game: GameRecord) => {
+    if (completingGameId === game.id) return;
+    setCompletingGameId(game.id);
+    try {
+      const resp = await searchAndEnrichMetadata(game.title, {
+        source: 'all',
+        knownYear: game.releaseYear ?? undefined,
+        suggestions: allSuggestions,
+      });
+      if (!resp.merged) {
+        showToast(
+          resp.warnings.length > 0
+            ? 'No matching game info found right now.'
+            : 'No matching game info found online.',
+          'info'
+        );
+        return;
+      }
+      const { patch, filledFields } = buildGameFillPatch(game, resp.merged, false);
+      if (filledFields.length === 0) {
+        showToast('All available info is already filled.', 'info');
+        return;
+      }
+      const prevGame = game;
+      const updated: GameRecord = {
+        ...game,
+        ...patch,
+        updatedAt: new Date().toISOString(),
+      };
+      await saveGame(updated);
+      setGames((prev) => prev.map((g) => (g.id === updated.id ? updated : g)));
+      void refreshStorageEstimate();
+      showToast(`Completed: ${filledFields.join(', ')}.`, 'success', {
+        actionLabel: 'Undo',
+        onAction: async () => {
+          await saveGame(prevGame);
+          setGames((prev) => prev.map((g) => (g.id === prevGame.id ? prevGame : g)));
+        },
+      });
+    } catch {
+      showToast('Offline or lookup service unavailable.', 'error');
+    } finally {
+      setCompletingGameId(null);
+    }
   };
 
   const requestDeleteGame = (game: GameRecord) => {
@@ -5418,6 +5482,8 @@ export default function App() {
                       onUpdateGameExtras={handleUpdateGameExtras}
                       onFilterLibrary={handleFilterLibrary}
                       onCopySummary={(summary) => void handleCopySummary(summary)}
+                      onCompleteInfo={(g) => void handleCompleteGameInfo(g)}
+                      completingInfo={completingGameId === selectedGame.id}
                       timeEstimatesEnabled={plugins.timeEstimates}
                     />
                   </Suspense>
@@ -5700,7 +5766,6 @@ export default function App() {
             presetSuggestion={presetSuggestion}
             suggestionsList={allSuggestions}
             existingTitles={existingTitleKeys}
-            metadataApisEnabled={plugins.metadataApis}
             timeEstimatesEnabled={plugins.timeEstimates}
             onClose={() => {
               setGameModalOpen(false);

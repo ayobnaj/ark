@@ -1,0 +1,61 @@
+{
+  "name": "game-archive-desktop",
+  "productName": "Game Archive",
+  "description": "Offline-first personal video game archive for cataloging titles, sessions, franchises, and collections.",
+  "version": "1.0.0",
+  "private": true,
+  "main": "main.cjs",
+  "scripts": {
+    "icon": "node build-icon.mjs",
+    "dist:win": "electron-builder --win --x64 --publish never"
+  },
+  "dependencies": {
+    "dotenv": "^17.2.3",
+    "express": "^4.21.2"
+  },
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "electron-builder": "^26.0.0",
+    "png-to-ico": "^2.1.8"
+  },
+  "build": {
+    "appId": "com.gamearchive.app",
+    "productName": "Game Archive",
+    "asar": true,
+    "compression": "maximum",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "main.cjs",
+      "server.mjs",
+      "dist/**/*",
+      "package.json",
+      "node_modules/**/*"
+    ],
+    "win": {
+      "icon": "icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        },
+        {
+          "target": "portable",
+          "arch": ["x64"]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Game Archive",
+      "artifactName": "Game-Archive-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "Game-Archive-Portable-${version}.${ext}"
+    }
+  }
+}

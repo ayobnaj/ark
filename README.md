@@ -69,10 +69,10 @@ npm run lint
 npm run build
 ```
 
-## GitHub Actions & Installable Builds
+## GitHub Actions & Windows `.exe` Builds
 
-- **Build & Verify** (`.github/workflows/build.yml`): Runs TypeScript typecheck and production Vite build on pushes/PRs to `main`/`master` (or manual dispatch), verifies `dist/index.html` and `dist/manifest.webmanifest`, and uploads `game-archive-web.zip` in the **Actions** tab.
-- **Release Build** (`.github/workflows/release.yml`): On any version tag (`v*`) or manual dispatch, builds and publishes `game-archive-dist.zip` under **GitHub Releases**.
+- **Build & Verify** (`.github/workflows/build.yml`): Runs TypeScript typecheck and web build on `ubuntu-latest`, then builds Windows **Setup** (NSIS) and **Portable** `.exe` installers on `windows-latest` using the isolated `desktop/` Electron wrapper (zero extra bloat in the web app). Download `game-archive-windows-exe` or `game-archive-web` from the **Actions** tab.
+- **Release Build** (`.github/workflows/release.yml`): On any version tag (`v*`) or manual dispatch, builds and publishes `game-archive-dist.zip`, `Game-Archive-Setup-*.exe`, and `Game-Archive-Portable-*.exe` under **GitHub Releases**.
 
 ## Optional Free Game APIs (Plugin)
 
