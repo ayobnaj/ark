@@ -396,6 +396,10 @@ html[data-color-mode="light"] .shadow-2xl {
   border-radius: var(--card-radius);
 }
 
+.card-corner-sm {
+  border-radius: clamp(2px, calc(var(--card-radius) * 0.5), 10px);
+}
+
 .btn-primary {
   background: linear-gradient(180deg, var(--accent) 0%, var(--accent-end) 100%);
   color: #FFFFFF;

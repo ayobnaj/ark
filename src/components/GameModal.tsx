@@ -1,16 +1,36 @@
 /**
  * @file src/components/GameModal.tsx
  * Full create/edit form for `GameRecord` entries. Local image uploads go through `compressImageFile()`.
- * External metadata Lookup calls `/api/metadata/search` ONLY when the `metadataApis` plugin is
- * enabled AND the user explicitly clicks Lookup (never automatically on open or typing).
+ * External metadata Lookup calls `/api/metadata/search` ONLY when the user explicitly clicks
+ * Lookup (never automatically on open or typing).
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Loader2, Plus, RefreshCw, Search, Star, Trash2, X } from 'lucide-react';
+import {
+  Check,
+  CopyPlus,
+  Download,
+  HardDrive,
+  Info,
+  Link2,
+  Loader2,
+  Plus,
+  Puzzle,
+  RefreshCw,
+  Search,
+  SlidersHorizontal,
+  Star,
+  Trash2,
+  Trophy,
+  Upload,
+  X,
+} from 'lucide-react';
 import {
   COMMON_PLATFORMS,
   COMMON_REGIONS,
   COMMON_STOREFRONTS,
   COMPLETION_TYPES,
+  DLC_TYPES,
+  localTodayIso,
   OWNERSHIP_FORMATS,
   PHYSICAL_CONDITIONS,
   PRESET_COVERS,
@@ -30,7 +50,10 @@ import {
   searchAndEnrichMetadata,
 } from '../lib/metadataComplete';
 import {
+  AchievementRecord,
   CompletionType,
+  DlcRecord,
+  DlcType,
   GameRecord,
   GameStatus,
   IpRecord,
@@ -52,7 +75,7 @@ interface GameModalProps {
   onSave: (game: GameRecord, newIp?: IpRecord | null, keepOpen?: boolean) => Promise<void>;
 }
 
-type ModalSection = 'basic' | 'metadata' | 'preservation' | 'links';
+type ModalSection = 'basic' | 'metadata' | 'dlcs' | 'achievements' | 'preservation' | 'links';
 
 export function GameModal({
   isOpen,
@@ -99,6 +122,20 @@ export function GameModal({
   const [newLinkLabel, setNewLinkLabel] = useState('');
   const [newLinkUrl, setNewLinkUrl] = useState('');
 
+  // DLCs & Achievements
+  const [dlcs, setDlcs] = useState<DlcRecord[]>([]);
+  const [newDlcTitle, setNewDlcTitle] = useState('');
+  const [newDlcType, setNewDlcType] = useState<DlcType>('DLC');
+  const [newDlcStatus, setNewDlcStatus] = useState<GameStatus>('backlog');
+  const [newDlcYear, setNewDlcYear] = useState('');
+  const [newDlcHours, setNewDlcHours] = useState('');
+
+  const [achievements, setAchievements] = useState<AchievementRecord[]>([]);
+  const [newAchTitle, setNewAchTitle] = useState('');
+  const [newAchDesc, setNewAchDesc] = useState('');
+  const [newAchUnlocked, setNewAchUnlocked] = useState(true);
+  const [newAchDate, setNewAchDate] = useState(localTodayIso());
+
   // Preservation & backup info
   const [storageLocation, setStorageLocation] = useState('');
   const [condition, setCondition] = useState<PhysicalCondition>('');
@@ -114,8 +151,9 @@ export function GameModal({
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
-  // Offline suggestions from the bundled 100 famous games list
+  // Offline suggestions from the bundled famous games list (debounced & non-empty only)
   const [suggestionsOpen, setSuggestionsOpen] = useState(false);
+  const [debouncedTitle, setDebouncedTitle] = useState('');
   const [fallbackCatalog, setFallbackCatalog] = useState<FamousGameEntry[]>(getCachedFamousGames);
 
   // Manual free-API metadata completion & lookup (strictly user-initiated)
@@ -131,6 +169,7 @@ export function GameModal({
   const [applyingId, setApplyingId] = useState<string | null>(null);
 
   const titleRef = useRef<HTMLInputElement | null>(null);
+  const titleWrapRef = useRef<HTMLDivElement | null>(null);
   const coverFileRef = useRef<HTMLInputElement | null>(null);
   const bgFileRef = useRef<HTMLInputElement | null>(null);
   const statusCheckedRef = useRef(false);
@@ -143,8 +182,18 @@ export function GameModal({
     setNewIpName('');
     setNewLinkLabel('');
     setNewLinkUrl('');
+    setNewDlcTitle('');
+    setNewDlcType('DLC');
+    setNewDlcStatus('backlog');
+    setNewDlcYear('');
+    setNewDlcHours('');
+    setNewAchTitle('');
+    setNewAchDesc('');
+    setNewAchUnlocked(true);
+    setNewAchDate(localTodayIso());
     setLookupOpen(false);
     setSuggestionsOpen(false);
+    setDebouncedTitle('');
     setLookupResults([]);
     setLookupError('');
     setLookupLoading(false);
@@ -177,6 +226,8 @@ export function GameModal({
       setRegion(game.region || '');
       setLanguage(game.language || '');
       setLinks(game.links ? [...game.links] : []);
+      setDlcs(game.dlcs ? game.dlcs.map((d) => ({ ...d })) : []);
+      setAchievements(game.achievements ? game.achievements.map((a) => ({ ...a })) : []);
       setStorageLocation(game.preservation?.storageLocation || '');
       setCondition(game.preservation?.condition || '');
       setArchiveVersion(game.preservation?.archiveVersion || '');
@@ -216,6 +267,8 @@ export function GameModal({
       setRegion('');
       setLanguage('');
       setLinks([]);
+      setDlcs([]);
+      setAchievements([]);
       setStorageLocation('');
       setCondition('');
       setArchiveVersion('');
@@ -239,16 +292,40 @@ export function GameModal({
     };
   }, [isOpen, isEdit, suggestionsList.length, fallbackCatalog.length]);
 
+  // Debounce title suggestions so dropdown never flashes abruptly or opens on empty input
+  useEffect(() => {
+    if (!isOpen || isEdit || !suggestionsOpen) {
+      setDebouncedTitle('');
+      return;
+    }
+    const trimmed = title.trim();
+    if (!trimmed) {
+      setDebouncedTitle('');
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setDebouncedTitle(trimmed);
+    }, 260);
+    return () => window.clearTimeout(timer);
+  }, [isOpen, isEdit, suggestionsOpen, title]);
+
+  // Dismiss suggestions dropdown when clicking outside the title container
+  useEffect(() => {
+    if (!suggestionsOpen) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (titleWrapRef.current && !titleWrapRef.current.contains(e.target as Node)) {
+        setSuggestionsOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    return () => document.removeEventListener('mousedown', handlePointerDown);
+  }, [suggestionsOpen]);
+
   const titleSuggestions = useMemo(() => {
     if (isEdit) return [];
+    const q = debouncedTitle.trim().toLowerCase();
+    if (!q) return [];
     const source = suggestionsList.length > 0 ? suggestionsList : fallbackCatalog;
-    const q = title.trim().toLowerCase();
-    if (!q) {
-      const notAdded = source.filter(
-        (item) => !existingTitles?.has(item.title.trim().toLowerCase())
-      );
-      return (notAdded.length > 0 ? notAdded : source).slice(0, 8);
-    }
     const prefix: FamousGameEntry[] = [];
     const contains: FamousGameEntry[] = [];
     for (const item of source) {
@@ -263,8 +340,8 @@ export function GameModal({
         contains.push(item);
       }
     }
-    return [...prefix, ...contains].slice(0, 8);
-  }, [isEdit, title, existingTitles, suggestionsList]);
+    return [...prefix, ...contains].slice(0, 6);
+  }, [isEdit, debouncedTitle, suggestionsList, fallbackCatalog]);
 
   if (!isOpen) return null;
 
@@ -568,6 +645,50 @@ export function GameModal({
     setError('');
   };
 
+  const handleAddDlc = () => {
+    const trimmed = newDlcTitle.trim();
+    if (!trimmed) return;
+    const yearNum = newDlcYear.trim() ? Math.round(Number(newDlcYear)) : null;
+    const hoursNum = newDlcHours.trim() ? Number(newDlcHours) : null;
+    setDlcs((prev) => [
+      ...prev,
+      {
+        id: uid(),
+        title: trimmed,
+        type: newDlcType,
+        status: newDlcStatus,
+        releaseYear: yearNum != null && Number.isFinite(yearNum) ? yearNum : null,
+        hours: hoursNum != null && Number.isFinite(hoursNum) && hoursNum >= 0 ? hoursNum : null,
+        score: null,
+        notes: '',
+      },
+    ]);
+    setNewDlcTitle('');
+    setNewDlcYear('');
+    setNewDlcHours('');
+    setError('');
+  };
+
+  const handleAddAchievement = () => {
+    const trimmed = newAchTitle.trim();
+    if (!trimmed) return;
+    setAchievements((prev) => [
+      ...prev,
+      {
+        id: uid(),
+        title: trimmed,
+        description: newAchDesc.trim(),
+        unlocked: newAchUnlocked,
+        unlockedAt: newAchUnlocked ? newAchDate || localTodayIso() : null,
+      },
+    ]);
+    setNewAchTitle('');
+    setNewAchDesc('');
+    setNewAchUnlocked(true);
+    setNewAchDate(localTodayIso());
+    setError('');
+  };
+
   const submit = async (keepOpen: boolean) => {
     const trimmedTitle = title.trim();
     if (!trimmedTitle) {
@@ -652,7 +773,8 @@ export function GameModal({
       region: region.trim(),
       language: language.trim(),
       links,
-      dlcs: isEdit && game?.dlcs ? game.dlcs : [],
+      dlcs,
+      achievements,
       diary: isEdit && game?.diary ? game.diary : [],
       preservation: {
         storageLocation: storageLocation.trim(),
@@ -695,6 +817,15 @@ export function GameModal({
         setRegion('');
         setLanguage('');
         setLinks([]);
+        setDlcs([]);
+        setAchievements([]);
+        setNewDlcTitle('');
+        setNewDlcYear('');
+        setNewDlcHours('');
+        setNewAchTitle('');
+        setNewAchDesc('');
+        setNewAchUnlocked(true);
+        setNewAchDate(localTodayIso());
         setStorageLocation('');
         setCondition('');
         setArchiveVersion('');
@@ -705,6 +836,9 @@ export function GameModal({
         setEstCompHours('');
         setCreatingNewIp(false);
         setNewIpName('');
+        setCompleteMessage('');
+        setSuggestionsOpen(false);
+        setDebouncedTitle('');
         setSection('basic');
         window.setTimeout(() => titleRef.current?.focus(), 40);
       } else {
@@ -715,67 +849,86 @@ export function GameModal({
     }
   };
 
+  const inputCls =
+    'w-full h-8 bg-[var(--bg-elevated)] border border-[var(--border-subtle)] rounded-lg px-2.5 text-[12.5px] text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)] transition-colors';
+  const labelCls = 'block text-[10.5px] font-medium text-[var(--text-secondary)] mb-1';
+  const unlockedAchCount = achievements.filter((a) => a.unlocked).length;
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-[2px] p-3"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
       role="dialog"
       aria-modal="true"
     >
-      <div className="w-full max-w-[660px] max-h-[90vh] bg-[#111419] border border-white/[0.1] rounded-lg shadow-2xl flex flex-col overflow-hidden animate-modal-in">
+      <div className="relative w-full max-w-[780px] bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-2xl shadow-2xl flex flex-col overflow-hidden animate-modal-in">
         {/* Header */}
-        <div className="flex items-center justify-between px-5 py-4 border-b border-white/[0.08] shrink-0">
-          <div className="flex items-center gap-3">
-            <h2 className="text-sm font-semibold text-[#F0F2F4]">
+        <div className="flex items-center justify-between px-5 py-3 border-b border-[var(--border-subtle)] shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <h2 className="font-display text-[14.5px] font-semibold tracking-tight text-[var(--text-primary)]">
               {isEdit ? 'Edit Game' : 'Add Game'}
             </h2>
             <button
               type="button"
               onClick={() => setIsFavorite((prev) => !prev)}
+              aria-pressed={isFavorite}
               title={isFavorite ? 'Remove from Favorites' : 'Mark as Favorite'}
-              className={`inline-flex items-center gap-1 text-xs cursor-pointer transition-colors ${
-                isFavorite ? 'text-[#E3B864]' : 'text-[#6E7681] hover:text-[#9CA3AC]'
+              aria-label={isFavorite ? 'Remove from Favorites' : 'Mark as Favorite'}
+              className={`h-7 w-7 inline-flex items-center justify-center rounded-lg transition-colors cursor-pointer ${
+                isFavorite
+                  ? 'text-[#E3B864] bg-[#E3B864]/12'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
               }`}
             >
               <Star className={`w-3.5 h-3.5 ${isFavorite ? 'fill-[#E3B864]' : ''}`} />
-              <span>{isFavorite ? 'Favorite' : 'Star'}</span>
             </button>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close"
-            className="p-1 rounded text-[#6E7681] hover:text-[#F0F2F4] hover:bg-[#1F252F] transition-colors cursor-pointer"
+            title="Close"
+            className="h-7 w-7 inline-flex items-center justify-center rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* Section Tabs */}
-        <div className="flex items-center gap-5 px-5 border-b border-white/[0.08] shrink-0 overflow-x-auto">
+        <div className="flex items-center gap-4 px-5 border-b border-[var(--border-subtle)] shrink-0 overflow-x-auto">
           {(
             [
-              { id: 'basic', label: 'General' },
-              { id: 'metadata', label: 'Catalog Details' },
-              { id: 'preservation', label: 'Preservation' },
-              { id: 'links', label: `Links (${links.length})` },
+              { id: 'basic', label: 'General', Icon: SlidersHorizontal, count: 0 },
+              { id: 'metadata', label: 'Details', Icon: Info, count: 0 },
+              { id: 'dlcs', label: 'DLCs', Icon: Puzzle, count: dlcs.length },
+              { id: 'achievements', label: 'Achievements', Icon: Trophy, count: achievements.length },
+              { id: 'preservation', label: 'Backup', Icon: HardDrive, count: 0 },
+              { id: 'links', label: 'Links', Icon: Link2, count: links.length },
             ] as const
-          ).map((t) => {
-            const active = section === t.id;
+          ).map(({ id, label, Icon, count }) => {
+            const active = section === id;
             return (
               <button
-                key={t.id}
+                key={id}
                 type="button"
-                onClick={() => setSection(t.id)}
-                className={`relative py-2.5 text-xs font-medium cursor-pointer transition-colors ${
-                  active ? 'text-[#F0F2F4]' : 'text-[#6E7681] hover:text-[#9CA3AC]'
+                onClick={() => setSection(id)}
+                className={`relative py-2 inline-flex items-center gap-1.5 text-[11.5px] font-medium cursor-pointer transition-colors whitespace-nowrap ${
+                  active
+                    ? 'text-[var(--text-primary)]'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
                 }`}
               >
-                {t.label}
+                <Icon className="w-3.5 h-3.5 shrink-0" />
+                <span>{label}</span>
+                {count > 0 && (
+                  <span className="font-num text-[10px] text-[var(--text-muted)]">
+                    {count}
+                  </span>
+                )}
                 {active && (
-                  <span className="absolute left-0 right-0 bottom-0 h-[1.5px] bg-[#F0F2F4]" />
+                  <span className="absolute left-0 right-0 bottom-0 h-[1.5px] bg-[var(--accent)]" />
                 )}
               </button>
             );
@@ -787,337 +940,67 @@ export function GameModal({
             e.preventDefault();
             void submit(false);
           }}
-          className="overflow-y-auto p-5 space-y-4 flex-1"
+          className="flex flex-col flex-1 min-h-0"
         >
-          {error && (
-            <div className="px-3.5 py-2.5 rounded-md bg-[#D96B6B]/15 border border-[#D96B6B]/40 text-xs text-[#E89B9B]">
-              {error}
-            </div>
-          )}
-
-          {section === 'basic' && (
-            <>
-              <div>
-                <div className="flex items-center justify-between mb-1.5 gap-2">
-                  <label className="block text-xs font-medium text-[#9CA3AC]">
-                    Title *
-                  </label>
-                  <div className="flex items-center gap-3">
-                    {!isEdit && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSuggestionsOpen((prev) => !prev);
-                          setLookupOpen(false);
-                        }}
-                        className="inline-flex items-center gap-1 text-[11px] font-medium text-[#9CA3AC] hover:text-[#F0F2F4] cursor-pointer"
-                      >
-                        <span>
-                          {suggestionsOpen
-                            ? 'Hide Suggestions'
-                            : `Suggestions (${suggestionsList.length})`}
-                        </span>
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => void handleCompleteInfo()}
-                      disabled={completingInfo || lookupLoading}
-                      title="Fetch and fill missing info from free game databases (manual click only)"
-                      className="inline-flex items-center gap-1 text-[11px] font-medium text-[#78B9FF] hover:text-[#9AC5F8] cursor-pointer disabled:opacity-50"
-                    >
-                      {completingInfo ? (
-                        <Loader2 className="w-3 h-3 animate-spin" />
-                      ) : (
-                        <RefreshCw className="w-3 h-3" />
-                      )}
-                      <span>{completingInfo ? 'Completing...' : 'Complete Info'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (lookupOpen) {
-                          setLookupOpen(false);
-                        } else {
-                          void handleLookup();
-                        }
-                      }}
-                      disabled={lookupLoading || completingInfo}
-                      className="inline-flex items-center gap-1 text-[11px] font-medium text-[#9CA3AC] hover:text-[#F0F2F4] cursor-pointer disabled:opacity-50"
-                    >
-                      {lookupLoading ? (
-                        <Loader2 className="w-3 h-3 animate-spin" />
-                      ) : (
-                        <Search className="w-3 h-3" />
-                      )}
-                      <span>Lookup</span>
-                    </button>
-                  </div>
-                </div>
-                <input
-                  ref={titleRef}
-                  type="text"
-                  required
-                  value={title}
-                  onFocus={() => {
-                    if (!isEdit && !lookupOpen) setSuggestionsOpen(true);
-                  }}
-                  onChange={(e) => {
-                    setTitle(e.target.value);
-                    if (!isEdit) setSuggestionsOpen(true);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Escape' && suggestionsOpen) {
-                      e.stopPropagation();
-                      setSuggestionsOpen(false);
-                    }
-                  }}
-                  placeholder="e.g. Elden Ring or BG3"
-                  className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-2 text-sm text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
-                />
-                {completeMessage && (
-                  <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-[#9CA3AC]">
-                    <span>{completeMessage}</span>
-                    {lookupResults.length > 1 && !lookupOpen && (
-                      <button
-                        type="button"
-                        onClick={() => setLookupOpen(true)}
-                        className="text-[#78B9FF] hover:underline shrink-0 cursor-pointer"
-                      >
-                        Pick another
-                      </button>
-                    )}
-                  </div>
-                )}
-
-                {!isEdit && suggestionsOpen && titleSuggestions.length > 0 && (
-                  <div className="mt-2 rounded-md bg-[#090B0E] border border-white/[0.1] overflow-hidden">
-                    <div className="px-3 py-1.5 flex items-center justify-between border-b border-white/[0.06] bg-[#0B0D11]">
-                      <span className="text-[11px] text-[#6E7681]">
-                        Offline suggestions — fills title, developer &amp; year
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setSuggestionsOpen(false)}
-                        className="text-[11px] text-[#6E7681] hover:text-[#F0F2F4] cursor-pointer"
-                      >
-                        Close
-                      </button>
-                    </div>
-                    <div className="max-h-52 overflow-y-auto divide-y divide-white/[0.06]">
-                      {titleSuggestions.map((entry) => {
-                        const alreadyAdded = existingTitles?.has(
-                          entry.title.trim().toLowerCase()
-                        );
-                        return (
-                          <button
-                            key={`${entry.title}-${entry.releaseYear}`}
-                            type="button"
-                            onClick={() => handleApplySuggestion(entry)}
-                            className="w-full text-left px-3 py-2 flex items-center justify-between gap-3 hover:bg-[#111419] transition-colors cursor-pointer"
-                          >
-                            <div className="min-w-0">
-                              <div className="text-xs font-medium text-[#F0F2F4] truncate">
-                                {entry.title}
-                                {entry.aliases && entry.aliases.length > 0 && (
-                                  <span className="ml-1.5 text-[10px] font-normal text-[#6E7681]">
-                                    {entry.aliases.slice(0, 2).join(', ')}
-                                  </span>
-                                )}
-                              </div>
-                              <div className="text-[11px] text-[#6E7681] truncate">
-                                {entry.developer}
-                              </div>
-                            </div>
-                            <div className="flex items-center gap-2 shrink-0">
-                              {alreadyAdded && (
-                                <span className="text-[10px] text-[#6E7681]">Added</span>
-                              )}
-                              <span className="text-[11px] font-num text-[#9CA3AC]">
-                                {entry.releaseYear}
-                              </span>
-                            </div>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-
-                {lookupOpen && (
-                  <div className="mt-2.5 p-3 rounded-md bg-[#090B0E] border border-white/[0.1] space-y-2.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <select
-                          value={lookupSource}
-                          onChange={(e) => setLookupSource(e.target.value)}
-                          className="bg-[#111419] border border-white/[0.08] rounded px-2 py-1 text-[11px] text-[#F0F2F4]"
-                        >
-                          <option value="all">All connected sources</option>
-                          <option value="steam">Steam / CheapShark</option>
-                          <option value="gog">GOG Catalog</option>
-                          <option value="pcgamingwiki">PCGamingWiki</option>
-                          <option value="wikidata">Wikidata / Wikipedia</option>
-                          <option value="freetogame">FreeToGame</option>
-                          {configuredKeySources.includes('rawg') && (
-                            <option value="rawg">RAWG (server key)</option>
-                          )}
-                          {configuredKeySources.includes('igdb') && (
-                            <option value="igdb">IGDB (server key)</option>
-                          )}
-                          {configuredKeySources.includes('steamgriddb') && (
-                            <option value="steamgriddb">SteamGridDB (server key)</option>
-                          )}
-                          {configuredKeySources.includes('thegamesdb') && (
-                            <option value="thegamesdb">TheGamesDB (server key)</option>
-                          )}
-                          {configuredKeySources.includes('mobygames') && (
-                            <option value="mobygames">MobyGames (server key)</option>
-                          )}
-                        </select>
-                        <button
-                          type="button"
-                          onClick={() => void handleLookup()}
-                          disabled={lookupLoading}
-                          className="px-2.5 py-1 rounded bg-[#171B22] hover:bg-[#1F252F] text-[11px] text-[#F0F2F4] cursor-pointer disabled:opacity-50"
-                        >
-                          {lookupLoading ? 'Searching...' : 'Search'}
-                        </button>
-                      </div>
-                      <div className="flex items-center gap-3">
-                        <label className="inline-flex items-center gap-1.5 text-[11px] text-[#9CA3AC] cursor-pointer select-none">
-                          <input
-                            type="checkbox"
-                            checked={lookupOverwrite}
-                            onChange={(e) => setLookupOverwrite(e.target.checked)}
-                            className="accent-[#F0F2F4]"
-                          />
-                          <span>Overwrite filled</span>
-                        </label>
-                        <button
-                          type="button"
-                          onClick={() => setLookupOpen(false)}
-                          className="text-[11px] text-[#6E7681] hover:text-[#F0F2F4] cursor-pointer"
-                        >
-                          Close
-                        </button>
-                      </div>
-                    </div>
-
-                    {lookupError && (
-                      <p className="text-[11px] text-[#9CA3AC]">{lookupError}</p>
-                    )}
-
-                    {lookupResults.length > 0 && (
-                      <div className="max-h-56 overflow-y-auto divide-y divide-white/[0.06] border border-white/[0.06] rounded">
-                        {lookupResults.map((resItem) => (
-                          <div
-                            key={resItem.id}
-                            className="p-2.5 flex items-center justify-between gap-3 hover:bg-[#111419]"
-                          >
-                            <div className="flex items-center gap-2.5 min-w-0">
-                              {resItem.cover ? (
-                                <img
-                                  src={resItem.cover}
-                                  alt=""
-                                  className="w-8 h-11 rounded object-cover bg-[#111419] shrink-0"
-                                />
-                              ) : (
-                                <div className="w-8 h-11 rounded bg-[#171B22] shrink-0" />
-                              )}
-                              <div className="min-w-0">
-                                <div className="text-xs font-medium text-[#F0F2F4] truncate">
-                                  {resItem.title}
-                                </div>
-                                <div className="text-[11px] text-[#6E7681] truncate">
-                                  {[
-                                    resItem.source,
-                                    resItem.releaseYear,
-                                    resItem.developer,
-                                  ]
-                                    .filter(Boolean)
-                                    .join(' · ')}
-                                </div>
-                              </div>
-                            </div>
-                            <button
-                              type="button"
-                              disabled={applyingId !== null}
-                              onClick={() => void handleApplyLookup(resItem)}
-                              className="px-2.5 py-1 rounded text-[11px] font-medium bg-[#171B22] hover:bg-[#1F252F] text-[#F0F2F4] border border-white/[0.08] shrink-0 cursor-pointer disabled:opacity-50"
-                            >
-                              {applyingId === resItem.id ? 'Loading...' : 'Apply'}
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
+          <div className="px-5 py-3.5 space-y-3 flex-1">
+            {error && (
+              <div className="px-3 py-1.5 rounded-lg bg-[#D96B6B]/15 border border-[#D96B6B]/40 text-[11.5px] text-[#D96B6B] flex items-center justify-between gap-2">
+                <span>{error}</span>
+                <button
+                  type="button"
+                  onClick={() => setError('')}
+                  className="text-[#D96B6B] hover:opacity-75 cursor-pointer"
+                  aria-label="Dismiss error"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
               </div>
+            )}
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-medium text-[#9CA3AC] mb-1.5">
-                    Cover Art (2:3)
-                  </label>
-                  <div className="flex items-center gap-3">
-                    <div
-                      className={`w-[52px] h-[74px] rounded-md bg-[#090B0E] border overflow-hidden shrink-0 flex items-center justify-center text-[10px] text-[#6E7681] ${
-                        cover ? 'border-white/15 border-solid' : 'border-dashed border-white/15'
+            {section === 'basic' && (
+              <div className="space-y-3">
+                {/* Split Hero Row: Poster left, core fields right */}
+                <div className="flex flex-col sm:flex-row gap-4 items-start">
+                  {/* Left: Poster Cover */}
+                  <div className="w-full sm:w-[116px] shrink-0 space-y-1.5">
+                    <input
+                      ref={coverFileRef}
+                      type="file"
+                      accept="image/*"
+                      onChange={(e) => void handleCoverUpload(e)}
+                      className="hidden"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => coverFileRef.current?.click()}
+                      title="Upload cover art"
+                      className={`group relative w-[104px] sm:w-full aspect-[2/3] card-corner bg-[var(--bg-elevated)] border overflow-hidden flex flex-col items-center justify-center gap-1 text-[10.5px] text-[var(--text-muted)] transition-colors cursor-pointer ${
+                        cover
+                          ? 'border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
+                          : 'border-dashed border-[var(--border-strong)] hover:border-[var(--accent)] hover:text-[var(--text-primary)]'
                       }`}
                     >
                       {cover ? (
-                        <img
-                          src={cover}
-                          alt=""
-                          referrerPolicy="no-referrer"
-                          className="w-full h-full object-cover"
-                        />
+                        <>
+                          <img
+                            src={cover}
+                            alt=""
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover"
+                          />
+                          <span className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white">
+                            <Upload className="w-4 h-4" />
+                          </span>
+                        </>
                       ) : (
-                        '2:3'
+                        <>
+                          <Plus className="w-4 h-4" />
+                          <span>2:3</span>
+                        </>
                       )}
-                    </div>
-                    <div className="flex-1 space-y-2 min-w-0">
-                      <div className="flex items-center gap-2">
-                        <input
-                          ref={coverFileRef}
-                          type="file"
-                          accept="image/*"
-                          onChange={(e) => void handleCoverUpload(e)}
-                          className="hidden"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => coverFileRef.current?.click()}
-                          className="px-3 py-1.5 rounded-md bg-[#171B22] hover:bg-[#1F252F] text-[#F0F2F4] text-xs font-medium cursor-pointer whitespace-nowrap"
-                        >
-                          Upload
-                        </button>
-                        {cover && (cover.startsWith('http://') || cover.startsWith('https://')) && (
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => void handleSaveCoverOffline()}
-                            title="Embed this image locally inside your portable archive"
-                            className="text-xs text-[#78B9FF] hover:underline cursor-pointer disabled:opacity-50 whitespace-nowrap"
-                          >
-                            Save Offline
-                          </button>
-                        )}
-                        {cover && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setCover('');
-                              setCoverUrlInput('');
-                            }}
-                            className="text-xs text-[#D96B6B] hover:underline cursor-pointer"
-                          >
-                            Remove
-                          </button>
-                        )}
-                      </div>
+                    </button>
+
+                    <div className="flex flex-col gap-1 max-w-[220px] sm:max-w-none">
                       <input
                         type="text"
                         value={coverUrlInput}
@@ -1126,91 +1009,568 @@ export function GameModal({
                           setCoverUrlInput(v);
                           setCover(v.trim());
                         }}
-                        placeholder="Or paste image URL"
-                        className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-2.5 py-1.5 text-xs text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
+                        placeholder="Cover URL..."
+                        className="w-full h-6.5 bg-[var(--bg-elevated)] border border-[var(--border-subtle)] rounded-md px-2 text-[10.5px] text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
                       />
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-2">
-                    {PRESET_COVERS.map((p) => (
-                      <button
-                        key={p.url}
-                        type="button"
-                        onClick={() => {
-                          setCover(p.url);
-                          setCoverUrlInput('');
-                        }}
-                        className={`text-[11px] cursor-pointer transition-colors ${
-                          cover === p.url
-                            ? 'text-[#F0F2F4] underline underline-offset-4'
-                            : 'text-[#6E7681] hover:text-[#9CA3AC]'
-                        }`}
-                      >
-                        {p.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-[#9CA3AC] mb-1.5">
-                    Backdrop (16:9)
-                  </label>
-                  <div className="flex items-center gap-3">
-                    <div
-                      className={`w-[104px] h-[58px] rounded-md bg-[#090B0E] border overflow-hidden shrink-0 flex items-center justify-center text-[10px] text-[#6E7681] ${
-                        background ? 'border-white/15 border-solid' : 'border-dashed border-white/15'
-                      }`}
-                    >
-                      {background ? (
-                        <img
-                          src={background}
-                          alt=""
-                          referrerPolicy="no-referrer"
-                          className="w-full h-full object-cover"
-                        />
+                      {cover ? (
+                        <div className="flex items-center justify-end gap-1">
+                          {(cover.startsWith('http://') || cover.startsWith('https://')) && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void handleSaveCoverOffline()}
+                              title="Save cover offline"
+                              aria-label="Save cover offline"
+                              className="h-6 w-6 inline-flex items-center justify-center rounded-md text-[var(--accent)] hover:bg-[var(--accent-soft)] cursor-pointer disabled:opacity-50"
+                            >
+                              <Download className="w-3 h-3" />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCover('');
+                              setCoverUrlInput('');
+                            }}
+                            title="Remove cover"
+                            aria-label="Remove cover"
+                            className="h-6 w-6 inline-flex items-center justify-center rounded-md text-[var(--text-muted)] hover:text-[#D96B6B] hover:bg-[#D96B6B]/10 cursor-pointer"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        </div>
                       ) : (
-                        '16:9'
+                        PRESET_COVERS.length > 0 && (
+                          <div className="flex items-center gap-1 pt-0.5">
+                            {PRESET_COVERS.slice(0, 4).map((p) => (
+                              <button
+                                key={p.url}
+                                type="button"
+                                title={p.label}
+                                aria-label={`Use ${p.label} cover`}
+                                onClick={() => {
+                                  setCover(p.url);
+                                  setCoverUrlInput('');
+                                }}
+                                className="w-5 h-6.5 card-corner-sm overflow-hidden border border-[var(--border-subtle)] hover:border-[var(--accent)] transition-colors cursor-pointer shrink-0"
+                              >
+                                <img src={p.url} alt="" className="w-full h-full object-cover" />
+                              </button>
+                            ))}
+                          </div>
+                        )
                       )}
                     </div>
-                    <div className="flex flex-col items-start gap-1.5">
+                  </div>
+
+                  {/* Right: Title + Core Fields */}
+                  <div className="flex-1 min-w-0 w-full space-y-2.5">
+                    <div ref={titleWrapRef} className="relative">
+                      <label className={labelCls}>Title *</label>
                       <input
-                        ref={bgFileRef}
-                        type="file"
-                        accept="image/*"
-                        onChange={(e) => void handleBgUpload(e)}
-                        className="hidden"
+                        ref={titleRef}
+                        type="text"
+                        required
+                        value={title}
+                        autoComplete="off"
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          setTitle(v);
+                          if (!isEdit) {
+                            setSuggestionsOpen(v.trim().length > 0);
+                          }
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Escape' && suggestionsOpen) {
+                            e.stopPropagation();
+                            setSuggestionsOpen(false);
+                          }
+                        }}
+                        placeholder="Game title..."
+                        className="w-full h-9 bg-[var(--bg-elevated)] border border-[var(--border-subtle)] rounded-lg px-3 text-[13.5px] font-medium text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)] transition-colors"
                       />
-                      <button
-                        type="button"
-                        onClick={() => bgFileRef.current?.click()}
-                        className="px-3 py-1.5 rounded-md bg-[#171B22] hover:bg-[#1F252F] text-[#F0F2F4] text-xs font-medium cursor-pointer whitespace-nowrap"
-                      >
-                        Upload
-                      </button>
-                      {background && (
+
+                      {/* Floating suggestions dropdown (never opens on empty input, debounced) */}
+                      {!isEdit &&
+                        suggestionsOpen &&
+                        !lookupOpen &&
+                        debouncedTitle.trim().length > 0 &&
+                        titleSuggestions.length > 0 && (
+                          <div className="absolute left-0 right-0 top-full mt-1 z-30 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-strong)] overflow-hidden shadow-2xl">
+                            <div className="px-3 py-1 flex items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)]">
+                              <span className="text-[10px] font-medium text-[var(--text-muted)]">
+                                Suggestions
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setSuggestionsOpen(false)}
+                                aria-label="Hide suggestions"
+                                className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                            </div>
+                            <div className="divide-y divide-[var(--border-subtle)]">
+                              {titleSuggestions.map((entry) => {
+                                const alreadyAdded = existingTitles?.has(
+                                  entry.title.trim().toLowerCase()
+                                );
+                                return (
+                                  <button
+                                    key={`${entry.title}-${entry.releaseYear}`}
+                                    type="button"
+                                    onClick={() => handleApplySuggestion(entry)}
+                                    className="w-full text-left px-3 py-1.5 flex items-center justify-between gap-3 hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
+                                  >
+                                    <div className="min-w-0">
+                                      <div className="text-xs font-medium text-[var(--text-primary)] truncate">
+                                        {entry.title}
+                                      </div>
+                                      <div className="text-[10.5px] text-[var(--text-muted)] truncate">
+                                        {entry.developer}
+                                      </div>
+                                    </div>
+                                    <div className="flex items-center gap-2 shrink-0">
+                                      {alreadyAdded && (
+                                        <span className="text-[10px] text-[var(--text-muted)]">
+                                          Added
+                                        </span>
+                                      )}
+                                      <span className="text-[10.5px] font-num text-[var(--text-secondary)]">
+                                        {entry.releaseYear}
+                                      </span>
+                                    </div>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-2.5">
+                      <div>
+                        <label className={labelCls}>Status</label>
+                        <select
+                          value={status}
+                          onChange={(e) => setStatus(e.target.value as GameStatus)}
+                          className={inputCls}
+                        >
+                          {STATUS_ORDER.map((s) => (
+                            <option key={s} value={s}>
+                              {STATUS_META[s].label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className={labelCls}>Score</label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={10}
+                          step={0.5}
+                          value={personalScore}
+                          onChange={(e) => setPersonalScore(e.target.value)}
+                          placeholder="0–10"
+                          className={`${inputCls} font-num`}
+                        />
+                      </div>
+                      <div>
+                        <label className={labelCls}>Completion</label>
+                        <select
+                          value={completionType}
+                          onChange={(e) => setCompletionType(e.target.value as CompletionType)}
+                          className={inputCls}
+                        >
+                          <option value="">—</option>
+                          {COMPLETION_TYPES.map((c) => (
+                            <option key={c} value={c}>
+                              {c}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 items-end">
+                      <div>
+                        <label className={labelCls}>Franchise</label>
+                        {creatingNewIp ? (
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="text"
+                              value={newIpName}
+                              onChange={(e) => setNewIpName(e.target.value)}
+                              placeholder="New franchise name..."
+                              className="flex-1 h-8 bg-[var(--bg-elevated)] border border-[var(--accent)] rounded-lg px-2.5 text-[12.5px] text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCreatingNewIp(false);
+                                setNewIpName('');
+                              }}
+                              aria-label="Cancel new franchise"
+                              title="Cancel"
+                              className="h-8 w-8 inline-flex items-center justify-center rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer shrink-0"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        ) : (
+                          <select
+                            value={ipId}
+                            onChange={(e) => {
+                              if (e.target.value === '__new__') {
+                                setCreatingNewIp(true);
+                                setIpId('');
+                              } else {
+                                setIpId(e.target.value);
+                              }
+                            }}
+                            className={inputCls}
+                          >
+                            <option value="">None</option>
+                            {sortedIps.map((ip) => (
+                              <option key={ip.id} value={ip.id}>
+                                {ip.name}
+                              </option>
+                            ))}
+                            <option value="__new__">+ New franchise...</option>
+                          </select>
+                        )}
+                      </div>
+
+                      {/* Compact Backdrop control */}
+                      <div className="flex items-center gap-2.5 h-8">
+                        <input
+                          ref={bgFileRef}
+                          type="file"
+                          accept="image/*"
+                          onChange={(e) => void handleBgUpload(e)}
+                          className="hidden"
+                        />
                         <button
                           type="button"
-                          onClick={() => setBackground('')}
-                          className="text-xs text-[#D96B6B] hover:underline cursor-pointer"
+                          onClick={() => bgFileRef.current?.click()}
+                          title={background ? 'Replace backdrop' : 'Upload 16:9 backdrop'}
+                          className={`w-[58px] h-8 card-corner-sm bg-[var(--bg-elevated)] border overflow-hidden shrink-0 flex items-center justify-center text-[10px] text-[var(--text-muted)] cursor-pointer transition-colors ${
+                            background
+                              ? 'border-[var(--border-subtle)]'
+                              : 'border-dashed border-[var(--border-strong)] hover:border-[var(--accent)]'
+                          }`}
                         >
-                          Remove
+                          {background ? (
+                            <img
+                              src={background}
+                              alt=""
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            '16:9'
+                          )}
                         </button>
-                      )}
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="text-[11px] font-medium text-[var(--text-secondary)]">
+                            Backdrop
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => bgFileRef.current?.click()}
+                            title={background ? 'Replace backdrop' : 'Upload backdrop'}
+                            aria-label={background ? 'Replace backdrop' : 'Upload backdrop'}
+                            className="h-6 w-6 inline-flex items-center justify-center rounded-md text-[var(--accent)] hover:bg-[var(--accent-soft)] cursor-pointer"
+                          >
+                            <Upload className="w-3 h-3" />
+                          </button>
+                          {background && (
+                            <button
+                              type="button"
+                              onClick={() => setBackground('')}
+                              title="Remove backdrop"
+                              aria-label="Remove backdrop"
+                              className="h-6 w-6 inline-flex items-center justify-center rounded-md text-[var(--text-muted)] hover:text-[#D96B6B] hover:bg-[#D96B6B]/10 cursor-pointer"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
                     </div>
                   </div>
                 </div>
-              </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                {/* Platforms */}
+                <div className="pt-2.5 border-t border-[var(--border-subtle)] flex flex-col sm:flex-row sm:items-center gap-2">
+                  <span className="text-[10.5px] font-medium text-[var(--text-secondary)] shrink-0 sm:w-16">
+                    Platforms
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {COMMON_PLATFORMS.map((p) => {
+                      const selected = platforms.includes(p);
+                      return (
+                        <button
+                          key={p}
+                          type="button"
+                          aria-pressed={selected}
+                          onClick={() => togglePlatform(p)}
+                          className={`px-2 py-0.5 rounded-md text-[11px] font-medium border transition-colors cursor-pointer ${
+                            selected
+                              ? 'bg-[var(--accent-soft)] border-[var(--accent)]/60 text-[var(--accent)]'
+                              : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)]'
+                          }`}
+                        >
+                          {p}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Notes */}
                 <div>
-                  <label className="block text-xs font-medium text-[#9CA3AC] mb-1.5">
-                    Status
-                  </label>
+                  <label className={labelCls}>Notes</label>
+                  <textarea
+                    rows={2}
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                    placeholder="Personal thoughts or archival notes..."
+                    className="w-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] rounded-lg px-2.5 py-1.5 text-[12.5px] text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)] resize-none transition-colors"
+                  />
+                </div>
+              </div>
+            )}
+
+            {section === 'metadata' && (
+              <div className="space-y-2.5">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                  <div>
+                    <label className={labelCls}>Release Year</label>
+                    <input
+                      type="number"
+                      min={1950}
+                      max={2099}
+                      value={releaseYear}
+                      onChange={(e) => setReleaseYear(e.target.value)}
+                      placeholder="2024"
+                      className={`${inputCls} font-num`}
+                    />
+                  </div>
+                  <div className="col-span-2">
+                    <label className={labelCls}>Edition</label>
+                    <input
+                      type="text"
+                      value={edition}
+                      onChange={(e) => setEdition(e.target.value)}
+                      placeholder="Deluxe, Remastered..."
+                      className={inputCls}
+                    />
+                  </div>
+                  <div>
+                    <label className={labelCls}>Format</label>
+                    <select
+                      value={format}
+                      onChange={(e) => setFormat(e.target.value as OwnershipFormat)}
+                      className={inputCls}
+                    >
+                      <option value="">—</option>
+                      {OWNERSHIP_FORMATS.map((f) => (
+                        <option key={f} value={f}>
+                          {f}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <div>
+                    <label className={labelCls}>Developer</label>
+                    <input
+                      type="text"
+                      value={developer}
+                      onChange={(e) => setDeveloper(e.target.value)}
+                      placeholder="FromSoftware"
+                      className={inputCls}
+                    />
+                  </div>
+                  <div>
+                    <label className={labelCls}>Publisher</label>
+                    <input
+                      type="text"
+                      value={publisher}
+                      onChange={(e) => setPublisher(e.target.value)}
+                      placeholder="Bandai Namco"
+                      className={inputCls}
+                    />
+                  </div>
+                  <div>
+                    <label className={labelCls}>Storefront</label>
+                    <input
+                      type="text"
+                      list="storefront-suggestions"
+                      value={storefront}
+                      onChange={(e) => setStorefront(e.target.value)}
+                      placeholder="Steam, GOG..."
+                      className={inputCls}
+                    />
+                    <datalist id="storefront-suggestions">
+                      {COMMON_STOREFRONTS.map((s) => (
+                        <option key={s} value={s} />
+                      ))}
+                    </datalist>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                  <div>
+                    <label className={labelCls}>Acquired</label>
+                    <input
+                      type="date"
+                      value={acquiredAt}
+                      onChange={(e) => setAcquiredAt(e.target.value)}
+                      className={`${inputCls} font-num`}
+                    />
+                  </div>
+                  <div>
+                    <label className={labelCls}>Price (USD)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      step={0.01}
+                      value={pricePaid}
+                      onChange={(e) => setPricePaid(e.target.value)}
+                      placeholder="0.00"
+                      className={`${inputCls} font-num`}
+                    />
+                  </div>
+                  <div>
+                    <label className={labelCls}>Region</label>
+                    <input
+                      type="text"
+                      list="region-suggestions"
+                      value={region}
+                      onChange={(e) => setRegion(e.target.value)}
+                      placeholder="Worldwide..."
+                      className={inputCls}
+                    />
+                    <datalist id="region-suggestions">
+                      {COMMON_REGIONS.map((r) => (
+                        <option key={r} value={r} />
+                      ))}
+                    </datalist>
+                  </div>
+                  <div>
+                    <label className={labelCls}>Language</label>
+                    <input
+                      type="text"
+                      value={language}
+                      onChange={(e) => setLanguage(e.target.value)}
+                      placeholder="English, Multi..."
+                      className={inputCls}
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className={labelCls}>Genres</label>
+                    <input
+                      type="text"
+                      value={genresText}
+                      onChange={(e) => setGenresText(e.target.value)}
+                      placeholder="Action, RPG, Indie"
+                      className={inputCls}
+                    />
+                  </div>
+                  <div>
+                    <label className={labelCls}>Tags</label>
+                    <input
+                      type="text"
+                      value={tagsText}
+                      onChange={(e) => setTagsText(e.target.value)}
+                      placeholder="Co-op, Short, Soulslike"
+                      className={inputCls}
+                    />
+                  </div>
+                </div>
+
+                {timeEstimatesEnabled && (
+                  <div className="pt-2.5 border-t border-[var(--border-subtle)] grid grid-cols-3 gap-2.5">
+                    <div>
+                      <label className={labelCls}>Main Story (h)</label>
+                      <input
+                        type="number"
+                        min={0}
+                        step={0.5}
+                        value={estMainHours}
+                        onChange={(e) => setEstMainHours(e.target.value)}
+                        placeholder="20"
+                        className={`${inputCls} font-num`}
+                      />
+                    </div>
+                    <div>
+                      <label className={labelCls}>Main + Extras (h)</label>
+                      <input
+                        type="number"
+                        min={0}
+                        step={0.5}
+                        value={estExtrasHours}
+                        onChange={(e) => setEstExtrasHours(e.target.value)}
+                        placeholder="32"
+                        className={`${inputCls} font-num`}
+                      />
+                    </div>
+                    <div>
+                      <label className={labelCls}>100% (h)</label>
+                      <input
+                        type="number"
+                        min={0}
+                        step={0.5}
+                        value={estCompHours}
+                        onChange={(e) => setEstCompHours(e.target.value)}
+                        placeholder="50"
+                        className={`${inputCls} font-num`}
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {section === 'dlcs' && (
+              <div className="space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                  <input
+                    type="text"
+                    value={newDlcTitle}
+                    onChange={(e) => setNewDlcTitle(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAddDlc();
+                      }
+                    }}
+                    placeholder="DLC or expansion title..."
+                    className={`sm:col-span-4 ${inputCls}`}
+                  />
                   <select
-                    value={status}
-                    onChange={(e) => setStatus(e.target.value as GameStatus)}
-                    className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-2 text-sm text-[#F0F2F4] focus:outline-none focus:border-[#3B93FF]"
+                    value={newDlcType}
+                    onChange={(e) => setNewDlcType(e.target.value as DlcType)}
+                    className={`sm:col-span-2 ${inputCls}`}
+                  >
+                    {DLC_TYPES.map((t) => (
+                      <option key={t} value={t}>
+                        {t}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={newDlcStatus}
+                    onChange={(e) => setNewDlcStatus(e.target.value as GameStatus)}
+                    className={`sm:col-span-2 ${inputCls}`}
                   >
                     {STATUS_ORDER.map((s) => (
                       <option key={s} value={s}>
@@ -1218,543 +1578,605 @@ export function GameModal({
                       </option>
                     ))}
                   </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-[#9CA3AC] mb-1.5">
-                    Completion
-                  </label>
-                  <select
-                    value={completionType}
-                    onChange={(e) => setCompletionType(e.target.value as CompletionType)}
-                    className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-2 text-sm text-[#F0F2F4] focus:outline-none focus:border-[#3B93FF]"
-                  >
-                    <option value="">Unspecified</option>
-                    {COMPLETION_TYPES.map((c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-[#9CA3AC] mb-1.5">
-                    Score (0–10)
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    max={10}
-                    step={0.5}
-                    value={personalScore}
-                    onChange={(e) => setPersonalScore(e.target.value)}
-                    placeholder="—"
-                    className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-2 text-sm font-num text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-[#9CA3AC] mb-1.5">
-                  Franchise
-                </label>
-                {creatingNewIp ? (
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="text"
-                      value={newIpName}
-                      onChange={(e) => setNewIpName(e.target.value)}
-                      placeholder="New franchise name..."
-                      className="flex-1 bg-[#090B0E] border border-[#3B93FF] rounded-md px-3 py-2 text-sm text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCreatingNewIp(false);
-                        setNewIpName('');
-                      }}
-                      className="px-3 py-2 text-xs text-[#9CA3AC] hover:text-[#F0F2F4] cursor-pointer"
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                ) : (
-                  <select
-                    value={ipId}
-                    onChange={(e) => {
-                      if (e.target.value === '__new__') {
-                        setCreatingNewIp(true);
-                        setIpId('');
-                      } else {
-                        setIpId(e.target.value);
-                      }
-                    }}
-                    className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-2 text-sm text-[#F0F2F4] focus:outline-none focus:border-[#3B93FF]"
-                  >
-                    <option value="">None</option>
-                    {sortedIps.map((ip) => (
-                      <option key={ip.id} value={ip.id}>
-                        {ip.name}
-                      </option>
-                    ))}
-                    <option value="__new__">+ New franchise...</option>
-                  </select>
-                )}
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-[#9CA3AC] mb-1.5">
-                  Platforms
-                </label>
-                <div className="flex flex-wrap gap-1.5">
-                  {COMMON_PLATFORMS.map((p) => {
-                    const selected = platforms.includes(p);
-                    return (
-                      <button
-                        key={p}
-                        type="button"
-                        onClick={() => togglePlatform(p)}
-                        className={`px-3 py-1 rounded-md text-xs border transition-colors cursor-pointer ${
-                          selected
-                            ? 'bg-[#1F252F] border-white/25 text-[#F0F2F4]'
-                            : 'bg-[#090B0E] border-white/[0.08] text-[#9CA3AC] hover:text-[#F0F2F4]'
-                        }`}
-                      >
-                        {p}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-[#9CA3AC] mb-1.5">
-                  Notes
-                </label>
-                <textarea
-                  rows={3}
-                  value={notes}
-                  onChange={(e) => setNotes(e.target.value)}
-                  placeholder="Personal thoughts, memories, or archival notes..."
-                  className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-2 text-sm text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF] resize-y"
-                />
-              </div>
-            </>
-          )}
-
-          {section === 'metadata' && (
-            <>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-[#9CA3AC] mb-1.5">
-                    Release Year
-                  </label>
                   <input
                     type="number"
                     min={1950}
                     max={2099}
-                    value={releaseYear}
-                    onChange={(e) => setReleaseYear(e.target.value)}
-                    placeholder="e.g. 2022"
-                    className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-2 text-sm font-num text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
+                    value={newDlcYear}
+                    onChange={(e) => setNewDlcYear(e.target.value)}
+                    placeholder="Year"
+                    className={`sm:col-span-2 ${inputCls} font-num`}
                   />
-                </div>
-                <div className="sm:col-span-2">
-                  <label className="block text-xs font-medium text-[#9CA3AC] mb-1.5">
-                    Edition
-                  </label>
-                  <input
-                    type="text"
-                    value={edition}
-                    onChange={(e) => setEdition(e.target.value)}
-                    placeholder="e.g. Deluxe Edition, Remastered"
-                    className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-2 text-sm text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-medium text-[#9CA3AC] mb-1.5">
-                    Developer
-                  </label>
-                  <input
-                    type="text"
-                    value={developer}
-                    onChange={(e) => setDeveloper(e.target.value)}
-                    placeholder="e.g. FromSoftware"
-                    className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-2 text-sm text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-[#9CA3AC] mb-1.5">
-                    Publisher
-                  </label>
-                  <input
-                    type="text"
-                    value={publisher}
-                    onChange={(e) => setPublisher(e.target.value)}
-                    placeholder="e.g. Bandai Namco"
-                    className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-2 text-sm text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-medium text-[#9CA3AC] mb-1.5">
-                    Ownership Format
-                  </label>
-                  <select
-                    value={format}
-                    onChange={(e) => setFormat(e.target.value as OwnershipFormat)}
-                    className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-2 text-sm text-[#F0F2F4] focus:outline-none focus:border-[#3B93FF]"
-                  >
-                    <option value="">Unspecified</option>
-                    {OWNERSHIP_FORMATS.map((f) => (
-                      <option key={f} value={f}>
-                        {f}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-[#9CA3AC] mb-1.5">
-                    Storefront / Source
-                  </label>
-                  <input
-                    type="text"
-                    list="storefront-suggestions"
-                    value={storefront}
-                    onChange={(e) => setStorefront(e.target.value)}
-                    placeholder="e.g. Steam, GOG, Physical Shelf"
-                    className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-2 text-sm text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
-                  />
-                  <datalist id="storefront-suggestions">
-                    {COMMON_STOREFRONTS.map((s) => (
-                      <option key={s} value={s} />
-                    ))}
-                  </datalist>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-medium text-[#9CA3AC] mb-1.5">
-                    Acquired Date
-                  </label>
-                  <input
-                    type="date"
-                    value={acquiredAt}
-                    onChange={(e) => setAcquiredAt(e.target.value)}
-                    className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-2 text-sm font-num text-[#F0F2F4] focus:outline-none focus:border-[#3B93FF]"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-[#9CA3AC] mb-1.5">
-                    Price Paid (USD)
-                  </label>
                   <input
                     type="number"
                     min={0}
-                    step={0.01}
-                    value={pricePaid}
-                    onChange={(e) => setPricePaid(e.target.value)}
-                    placeholder="0.00"
-                    className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-2 text-sm font-num text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
+                    step={0.5}
+                    value={newDlcHours}
+                    onChange={(e) => setNewDlcHours(e.target.value)}
+                    placeholder="Hrs"
+                    className={`sm:col-span-1 ${inputCls} font-num px-2`}
                   />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-medium text-[#9CA3AC] mb-1.5">
-                    Genres (comma-separated)
-                  </label>
-                  <input
-                    type="text"
-                    value={genresText}
-                    onChange={(e) => setGenresText(e.target.value)}
-                    placeholder="Action, RPG, Indie"
-                    className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-2 text-sm text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-[#9CA3AC] mb-1.5">
-                    Custom Tags (comma-separated)
-                  </label>
-                  <input
-                    type="text"
-                    value={tagsText}
-                    onChange={(e) => setTagsText(e.target.value)}
-                    placeholder="Co-op, Short, Soulslike"
-                    className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-2 text-sm text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-medium text-[#9CA3AC] mb-1.5">
-                    Region
-                  </label>
-                  <input
-                    type="text"
-                    list="region-suggestions"
-                    value={region}
-                    onChange={(e) => setRegion(e.target.value)}
-                    placeholder="Worldwide, US / NTSC, EU / PAL..."
-                    className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-2 text-sm text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
-                  />
-                  <datalist id="region-suggestions">
-                    {COMMON_REGIONS.map((r) => (
-                      <option key={r} value={r} />
-                    ))}
-                  </datalist>
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-[#9CA3AC] mb-1.5">
-                    Language
-                  </label>
-                  <input
-                    type="text"
-                    value={language}
-                    onChange={(e) => setLanguage(e.target.value)}
-                    placeholder="English, Japanese, Multi..."
-                    className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-2 text-sm text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
-                  />
-                </div>
-              </div>
-
-              {timeEstimatesEnabled && (
-                <div className="pt-3 border-t border-white/[0.08] space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <label className="text-xs font-medium text-[#F0F2F4]">
-                      Time Estimates (Hours)
-                    </label>
-                    <span className="text-[11px] text-[#6E7681]">Manual · Plugin</span>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div>
-                      <label className="block text-[11px] text-[#9CA3AC] mb-1">
-                        Main Story
-                      </label>
-                      <input
-                        type="number"
-                        min={0}
-                        step={0.5}
-                        value={estMainHours}
-                        onChange={(e) => setEstMainHours(e.target.value)}
-                        placeholder="e.g. 20"
-                        className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-2 text-sm font-num text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] text-[#9CA3AC] mb-1">
-                        Main + Extras
-                      </label>
-                      <input
-                        type="number"
-                        min={0}
-                        step={0.5}
-                        value={estExtrasHours}
-                        onChange={(e) => setEstExtrasHours(e.target.value)}
-                        placeholder="e.g. 32"
-                        className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-2 text-sm font-num text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] text-[#9CA3AC] mb-1">
-                        100%
-                      </label>
-                      <input
-                        type="number"
-                        min={0}
-                        step={0.5}
-                        value={estCompHours}
-                        onChange={(e) => setEstCompHours(e.target.value)}
-                        placeholder="e.g. 50"
-                        className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-2 text-sm font-num text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
-                      />
-                    </div>
-                  </div>
-                </div>
-              )}
-            </>
-          )}
-
-          {section === 'preservation' && (
-            <div className="space-y-4">
-              <p className="text-xs text-[#9CA3AC] leading-5">
-                Track physical condition, backup drive location, installer version, and verification status for offline preservation.
-              </p>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-medium text-[#9CA3AC] mb-1.5">
-                    Storage Location
-                  </label>
-                  <input
-                    type="text"
-                    value={storageLocation}
-                    onChange={(e) => setStorageLocation(e.target.value)}
-                    placeholder="e.g. HDD-02 / Shelf A-3"
-                    className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-2 text-sm text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-[#9CA3AC] mb-1.5">
-                    Condition / Media Type
-                  </label>
-                  <select
-                    value={condition}
-                    onChange={(e) => setCondition(e.target.value as PhysicalCondition)}
-                    className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-2 text-sm text-[#F0F2F4] focus:outline-none focus:border-[#3B93FF]"
+                  <button
+                    type="button"
+                    onClick={handleAddDlc}
+                    disabled={!newDlcTitle.trim()}
+                    title="Add DLC"
+                    aria-label="Add DLC"
+                    className="sm:col-span-1 h-8 inline-flex items-center justify-center rounded-lg bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] cursor-pointer disabled:opacity-40"
                   >
-                    <option value="">Unspecified</option>
-                    {PHYSICAL_CONDITIONS.map((c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
+                    <Plus className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                {dlcs.length === 0 ? (
+                  <div className="h-[220px] border border-dashed border-[var(--border-subtle)] rounded-xl flex flex-col items-center justify-center gap-1.5 text-xs text-[var(--text-muted)]">
+                    <Puzzle className="w-5 h-5 opacity-45" />
+                    <span>No DLCs or expansions added.</span>
+                  </div>
+                ) : (
+                  <div className="max-h-[220px] overflow-y-auto border border-[var(--border-subtle)] rounded-xl divide-y divide-[var(--border-subtle)] bg-[var(--bg-elevated)]">
+                    {dlcs.map((dlc) => (
+                      <div
+                        key={dlc.id}
+                        className="flex items-center justify-between gap-2.5 px-3 py-2 text-xs"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="text-[var(--text-primary)] font-medium truncate">
+                            {dlc.title}
+                          </div>
+                          <div className="text-[10.5px] text-[var(--text-muted)] font-num">
+                            {[
+                              dlc.type,
+                              dlc.releaseYear,
+                              dlc.hours != null ? `${dlc.hours}h` : null,
+                            ]
+                              .filter(Boolean)
+                              .join(' · ')}
+                          </div>
+                        </div>
+                        <select
+                          value={dlc.status}
+                          onChange={(e) => {
+                            const nextStatus = e.target.value as GameStatus;
+                            setDlcs((prev) =>
+                              prev.map((item) =>
+                                item.id === dlc.id ? { ...item, status: nextStatus } : item
+                              )
+                            );
+                          }}
+                          className="h-7 bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-md px-2 text-[11px] text-[var(--text-primary)] shrink-0"
+                        >
+                          {STATUS_ORDER.map((s) => (
+                            <option key={s} value={s}>
+                              {STATUS_META[s].label}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => setDlcs((prev) => prev.filter((item) => item.id !== dlc.id))}
+                          aria-label="Remove DLC"
+                          title="Remove DLC"
+                          className="h-7 w-7 inline-flex items-center justify-center rounded-md text-[var(--text-muted)] hover:text-[#D96B6B] hover:bg-[#D96B6B]/10 cursor-pointer shrink-0"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     ))}
-                  </select>
-                </div>
+                  </div>
+                )}
               </div>
+            )}
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-medium text-[#9CA3AC] mb-1.5">
-                    Archive Version / Build
-                  </label>
+            {section === 'achievements' && (
+              <div className="space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
                   <input
                     type="text"
-                    value={archiveVersion}
-                    onChange={(e) => setArchiveVersion(e.target.value)}
-                    placeholder="e.g. v1.12.3 (GOG)"
-                    className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-2 text-sm font-num text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
+                    value={newAchTitle}
+                    onChange={(e) => setNewAchTitle(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAddAchievement();
+                      }
+                    }}
+                    placeholder="Achievement title..."
+                    className={`sm:col-span-4 ${inputCls}`}
                   />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-[#9CA3AC] mb-1.5">
-                    Serial / Catalog ID
-                  </label>
                   <input
                     type="text"
-                    value={serialCode}
-                    onChange={(e) => setSerialCode(e.target.value)}
-                    placeholder="e.g. SLUS-20946"
-                    className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-2 text-sm font-num text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
+                    value={newAchDesc}
+                    onChange={(e) => setNewAchDesc(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAddAchievement();
+                      }
+                    }}
+                    placeholder="Description (optional)"
+                    className={`sm:col-span-4 ${inputCls}`}
                   />
+                  <input
+                    type="date"
+                    value={newAchDate}
+                    disabled={!newAchUnlocked}
+                    onChange={(e) => setNewAchDate(e.target.value)}
+                    className={`sm:col-span-2 ${inputCls} font-num disabled:opacity-40`}
+                  />
+                  <label
+                    title={newAchUnlocked ? 'Unlocked' : 'Locked'}
+                    className="sm:col-span-1 h-8 inline-flex items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] cursor-pointer select-none"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={newAchUnlocked}
+                      onChange={(e) => setNewAchUnlocked(e.target.checked)}
+                      className="accent-[var(--accent)]"
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    onClick={handleAddAchievement}
+                    disabled={!newAchTitle.trim()}
+                    title="Add achievement"
+                    aria-label="Add achievement"
+                    className="sm:col-span-1 h-8 inline-flex items-center justify-center rounded-lg bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] cursor-pointer disabled:opacity-40"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                  </button>
                 </div>
-              </div>
 
-              <label className="flex items-start gap-3 p-3.5 rounded-md border border-white/[0.08] bg-[#090B0E] cursor-pointer hover:border-white/[0.15] transition-colors">
-                <input
-                  type="checkbox"
-                  checked={verifiedBackup}
-                  onChange={(e) => setVerifiedBackup(e.target.checked)}
-                  className="mt-0.5 accent-[#3B93FF]"
-                />
-                <div>
-                  <div className="text-xs font-medium text-[#F0F2F4]">Backup verified</div>
-                  <div className="text-[11px] text-[#6E7681] mt-0.5">
-                    Confirm that the physical media or offline installer copy has been checked and is intact.
+                {achievements.length > 0 && (
+                  <div className="flex items-center gap-3 text-[11px] text-[var(--text-muted)]">
+                    <span className="font-num shrink-0">
+                      {unlockedAchCount}/{achievements.length} unlocked
+                    </span>
+                    <div className="flex-1 h-1.5 rounded-full bg-[var(--bg-elevated)] overflow-hidden">
+                      <div
+                        className="h-full bg-[var(--accent)] transition-all"
+                        style={{
+                          width: `${Math.round((unlockedAchCount / achievements.length) * 100)}%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {achievements.length === 0 ? (
+                  <div className="h-[220px] border border-dashed border-[var(--border-subtle)] rounded-xl flex flex-col items-center justify-center gap-1.5 text-xs text-[var(--text-muted)]">
+                    <Trophy className="w-5 h-5 opacity-45" />
+                    <span>No achievements added.</span>
+                  </div>
+                ) : (
+                  <div className="max-h-[195px] overflow-y-auto border border-[var(--border-subtle)] rounded-xl divide-y divide-[var(--border-subtle)] bg-[var(--bg-elevated)]">
+                    {achievements.map((ach) => (
+                      <div
+                        key={ach.id}
+                        className="flex items-center justify-between gap-2.5 px-3 py-2 text-xs"
+                      >
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setAchievements((prev) =>
+                              prev.map((item) =>
+                                item.id === ach.id
+                                  ? {
+                                      ...item,
+                                      unlocked: !item.unlocked,
+                                      unlockedAt: !item.unlocked
+                                        ? item.unlockedAt || localTodayIso()
+                                        : null,
+                                    }
+                                  : item
+                              )
+                            )
+                          }
+                          aria-label={ach.unlocked ? 'Mark locked' : 'Mark unlocked'}
+                          className={`h-5 w-5 rounded-md border inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
+                            ach.unlocked
+                              ? 'bg-[var(--accent)] border-[var(--accent)] text-white'
+                              : 'border-[var(--border-strong)] bg-[var(--bg-surface)] text-transparent hover:border-[var(--accent)]'
+                          }`}
+                        >
+                          <Check className="w-3 h-3" />
+                        </button>
+                        <div className="min-w-0 flex-1">
+                          <div
+                            className={`font-medium truncate ${
+                              ach.unlocked
+                                ? 'text-[var(--text-primary)]'
+                                : 'text-[var(--text-secondary)]'
+                            }`}
+                          >
+                            {ach.title}
+                          </div>
+                          {ach.description && (
+                            <div className="text-[10.5px] text-[var(--text-muted)] truncate">
+                              {ach.description}
+                            </div>
+                          )}
+                        </div>
+                        {ach.unlocked && ach.unlockedAt && (
+                          <span className="text-[10.5px] font-num text-[var(--text-muted)] shrink-0">
+                            {ach.unlockedAt}
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setAchievements((prev) => prev.filter((item) => item.id !== ach.id))
+                          }
+                          aria-label="Remove achievement"
+                          title="Remove achievement"
+                          className="h-7 w-7 inline-flex items-center justify-center rounded-md text-[var(--text-muted)] hover:text-[#D96B6B] hover:bg-[#D96B6B]/10 cursor-pointer shrink-0"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {section === 'preservation' && (
+              <div className="space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className={labelCls}>Storage Location</label>
+                    <input
+                      type="text"
+                      value={storageLocation}
+                      onChange={(e) => setStorageLocation(e.target.value)}
+                      placeholder="HDD-02 / Shelf A-3"
+                      className={inputCls}
+                    />
+                  </div>
+                  <div>
+                    <label className={labelCls}>Condition / Media</label>
+                    <select
+                      value={condition}
+                      onChange={(e) => setCondition(e.target.value as PhysicalCondition)}
+                      className={inputCls}
+                    >
+                      <option value="">Unspecified</option>
+                      {PHYSICAL_CONDITIONS.map((c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      ))}
+                    </select>
                   </div>
                 </div>
-              </label>
-            </div>
-          )}
 
-          {section === 'links' && (
-            <div className="space-y-4">
-              <p className="text-xs text-[#9CA3AC] leading-5">
-                Keep archival reference links such as wikis, guides, soundtrack pages, or preservation notes.
-              </p>
-              <div className="grid grid-cols-1 sm:grid-cols-5 gap-2">
-                <input
-                  type="text"
-                  value={newLinkLabel}
-                  onChange={(e) => setNewLinkLabel(e.target.value)}
-                  placeholder="Label (e.g. PCGamingWiki)"
-                  className="sm:col-span-2 bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-2 text-xs text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
-                />
-                <input
-                  type="text"
-                  value={newLinkUrl}
-                  onChange={(e) => setNewLinkUrl(e.target.value)}
-                  placeholder="https://..."
-                  className="sm:col-span-2 bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-2 text-xs text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
-                />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className={labelCls}>Archive Version</label>
+                    <input
+                      type="text"
+                      value={archiveVersion}
+                      onChange={(e) => setArchiveVersion(e.target.value)}
+                      placeholder="v1.12.3 (GOG)"
+                      className={`${inputCls} font-num`}
+                    />
+                  </div>
+                  <div>
+                    <label className={labelCls}>Serial / Catalog ID</label>
+                    <input
+                      type="text"
+                      value={serialCode}
+                      onChange={(e) => setSerialCode(e.target.value)}
+                      placeholder="SLUS-20946"
+                      className={`${inputCls} font-num`}
+                    />
+                  </div>
+                </div>
+
+                <label className="flex items-center gap-3 p-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] cursor-pointer hover:border-[var(--border-strong)] transition-colors">
+                  <input
+                    type="checkbox"
+                    checked={verifiedBackup}
+                    onChange={(e) => setVerifiedBackup(e.target.checked)}
+                    className="accent-[var(--accent)]"
+                  />
+                  <div>
+                    <div className="text-xs font-medium text-[var(--text-primary)]">
+                      Backup verified
+                    </div>
+                    <div className="text-[11px] text-[var(--text-muted)]">
+                      Confirmed intact on disk or physical shelf.
+                    </div>
+                  </div>
+                </label>
+              </div>
+            )}
+
+            {section === 'links' && (
+              <div className="space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                  <input
+                    type="text"
+                    value={newLinkLabel}
+                    onChange={(e) => setNewLinkLabel(e.target.value)}
+                    placeholder="Label"
+                    className={`sm:col-span-4 ${inputCls}`}
+                  />
+                  <input
+                    type="text"
+                    value={newLinkUrl}
+                    onChange={(e) => setNewLinkUrl(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAddLink();
+                      }
+                    }}
+                    placeholder="https://..."
+                    className={`sm:col-span-7 ${inputCls}`}
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddLink}
+                    title="Add link"
+                    aria-label="Add link"
+                    className="sm:col-span-1 h-8 inline-flex items-center justify-center rounded-lg bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                {links.length === 0 ? (
+                  <div className="h-[220px] border border-dashed border-[var(--border-subtle)] rounded-xl flex flex-col items-center justify-center gap-1.5 text-xs text-[var(--text-muted)]">
+                    <Link2 className="w-5 h-5 opacity-45" />
+                    <span>No links added yet.</span>
+                  </div>
+                ) : (
+                  <div className="max-h-[220px] overflow-y-auto border border-[var(--border-subtle)] rounded-xl divide-y divide-[var(--border-subtle)] bg-[var(--bg-elevated)]">
+                    {links.map((lk, idx) => (
+                      <div
+                        key={`${lk.url}-${idx}`}
+                        className="flex items-center justify-between gap-3 px-3 py-2 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-[var(--text-primary)] font-medium truncate">
+                            {lk.label}
+                          </div>
+                          <div className="text-[var(--text-muted)] truncate font-num text-[10.5px]">
+                            {lk.url}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setLinks((prev) => prev.filter((_, i) => i !== idx))}
+                          aria-label="Remove link"
+                          title="Remove link"
+                          className="h-7 w-7 inline-flex items-center justify-center rounded-md text-[var(--text-muted)] hover:text-[#D96B6B] hover:bg-[#D96B6B]/10 cursor-pointer shrink-0"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Pinned Footer: Cancel + subtle Auto-fill/Lookup icons on left, primary actions on right */}
+          <div className="flex items-center justify-between gap-3 px-5 py-2.5 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] shrink-0">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <button
+                type="button"
+                onClick={onClose}
+                className="h-8 px-3 rounded-lg text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer shrink-0"
+              >
+                Cancel
+              </button>
+              <span className="h-4 w-px bg-[var(--border-subtle)] mx-0.5 shrink-0" />
+              <button
+                type="button"
+                onClick={() => void handleCompleteInfo()}
+                disabled={completingInfo || lookupLoading}
+                title={completingInfo ? 'Auto-filling...' : 'Auto-fill missing info'}
+                aria-label="Auto-fill missing info"
+                className="h-7 w-7 inline-flex items-center justify-center rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer disabled:opacity-45 shrink-0"
+              >
+                {completingInfo ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <RefreshCw className="w-3.5 h-3.5" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (lookupOpen) {
+                    setLookupOpen(false);
+                  } else {
+                    void handleLookup();
+                  }
+                }}
+                disabled={lookupLoading || completingInfo}
+                title="Lookup metadata online"
+                aria-label="Lookup metadata online"
+                className={`h-7 w-7 inline-flex items-center justify-center rounded-md transition-colors cursor-pointer disabled:opacity-45 shrink-0 ${
+                  lookupOpen
+                    ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+                }`}
+              >
+                {lookupLoading ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Search className="w-3.5 h-3.5" />
+                )}
+              </button>
+              {completeMessage && (
+                <span
+                  className="hidden sm:inline text-[10.5px] text-[var(--text-muted)] truncate max-w-[200px] ml-1"
+                  title={completeMessage}
+                >
+                  {completeMessage}
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              {!isEdit && (
                 <button
                   type="button"
-                  onClick={handleAddLink}
-                  className="inline-flex items-center justify-center gap-1 px-3 py-2 rounded-md text-xs font-medium bg-[#171B22] hover:bg-[#1F252F] text-[#F0F2F4] cursor-pointer"
+                  disabled={busy}
+                  onClick={() => void submit(true)}
+                  title="Save & Add Another"
+                  aria-label="Save & Add Another"
+                  className="h-8 w-8 inline-flex items-center justify-center rounded-lg bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer disabled:opacity-50"
                 >
+                  <CopyPlus className="w-3.5 h-3.5" />
+                </button>
+              )}
+              <button
+                type="submit"
+                disabled={busy}
+                className="h-8 px-4 rounded-lg text-xs font-semibold btn-primary inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+              >
+                {busy ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : isEdit ? (
+                  <Check className="w-3.5 h-3.5" />
+                ) : (
                   <Plus className="w-3.5 h-3.5" />
-                  Add
+                )}
+                <span>{busy ? 'Saving...' : isEdit ? 'Save' : 'Add Game'}</span>
+              </button>
+            </div>
+          </div>
+        </form>
+
+        {/* Floating Metadata Lookup Overlay (keeps modal height fixed with zero scroll) */}
+        {lookupOpen && (
+          <div className="absolute inset-0 z-40 bg-[var(--bg-surface)]/95 backdrop-blur-sm flex flex-col">
+            <div className="flex items-center justify-between gap-2 px-5 py-3 border-b border-[var(--border-subtle)] shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <Search className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
+                <span className="text-xs font-semibold text-[var(--text-primary)]">
+                  Online Metadata Lookup
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setLookupOpen(false)}
+                aria-label="Close lookup"
+                className="h-7 w-7 inline-flex items-center justify-center rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="px-5 py-3 border-b border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2 shrink-0 bg-[var(--bg-elevated)]/60">
+              <div className="flex items-center gap-2">
+                <select
+                  value={lookupSource}
+                  onChange={(e) => setLookupSource(e.target.value)}
+                  className="h-7 bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-md px-2 text-[11px] text-[var(--text-primary)]"
+                >
+                  <option value="all">All sources</option>
+                  <option value="steam">Steam / CheapShark</option>
+                  <option value="gog">GOG Catalog</option>
+                  <option value="pcgamingwiki">PCGamingWiki</option>
+                  <option value="wikidata">Wikidata / Wikipedia</option>
+                  <option value="freetogame">FreeToGame</option>
+                  {configuredKeySources.includes('rawg') && <option value="rawg">RAWG</option>}
+                  {configuredKeySources.includes('igdb') && <option value="igdb">IGDB</option>}
+                  {configuredKeySources.includes('steamgriddb') && (
+                    <option value="steamgriddb">SteamGridDB</option>
+                  )}
+                  {configuredKeySources.includes('thegamesdb') && (
+                    <option value="thegamesdb">TheGamesDB</option>
+                  )}
+                  {configuredKeySources.includes('mobygames') && (
+                    <option value="mobygames">MobyGames</option>
+                  )}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => void handleLookup()}
+                  disabled={lookupLoading}
+                  className="h-7 px-2.5 rounded-md bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  {lookupLoading ? (
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                  ) : (
+                    <Search className="w-3 h-3" />
+                  )}
+                  <span>{lookupLoading ? 'Searching...' : 'Search'}</span>
                 </button>
               </div>
+              <label className="inline-flex items-center gap-1.5 text-[11px] text-[var(--text-secondary)] cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={lookupOverwrite}
+                  onChange={(e) => setLookupOverwrite(e.target.checked)}
+                  className="accent-[var(--accent)]"
+                />
+                <span>Overwrite existing</span>
+              </label>
+            </div>
 
-              {links.length === 0 ? (
-                <div className="py-8 border border-white/[0.08] rounded-md text-center text-xs text-[#6E7681]">
-                  No reference links added yet.
+            <div className="flex-1 overflow-y-auto px-5 py-3">
+              {lookupError && (
+                <p className="text-xs text-[var(--text-secondary)] mb-2">{lookupError}</p>
+              )}
+
+              {lookupResults.length === 0 && !lookupLoading && !lookupError && (
+                <div className="h-full flex items-center justify-center text-xs text-[var(--text-muted)]">
+                  Click Search to query public metadata sources for &ldquo;{title.trim() || '...'}&rdquo;.
                 </div>
-              ) : (
-                <div className="border border-white/[0.08] rounded-md divide-y divide-white/[0.06] bg-[#090B0E]">
-                  {links.map((lk, idx) => (
+              )}
+
+              {lookupResults.length > 0 && (
+                <div className="divide-y divide-[var(--border-subtle)] border border-[var(--border-subtle)] rounded-xl bg-[var(--bg-elevated)] overflow-hidden">
+                  {lookupResults.map((resItem) => (
                     <div
-                      key={`${lk.url}-${idx}`}
-                      className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-xs"
+                      key={resItem.id}
+                      className="p-2.5 flex items-center justify-between gap-3 hover:bg-[var(--bg-hover)]"
                     >
-                      <div className="min-w-0">
-                        <div className="text-[#F0F2F4] font-medium truncate">{lk.label}</div>
-                        <div className="text-[#6E7681] truncate font-num text-[11px]">
-                          {lk.url}
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        {resItem.cover ? (
+                          <img
+                            src={resItem.cover}
+                            alt=""
+                            className="w-8 h-11 card-corner-sm object-cover bg-[var(--bg-surface)] shrink-0"
+                          />
+                        ) : (
+                          <div className="w-8 h-11 card-corner-sm bg-[var(--bg-surface)] shrink-0" />
+                        )}
+                        <div className="min-w-0">
+                          <div className="text-xs font-medium text-[var(--text-primary)] truncate">
+                            {resItem.title}
+                          </div>
+                          <div className="text-[11px] text-[var(--text-muted)] truncate">
+                            {[resItem.source, resItem.releaseYear, resItem.developer]
+                              .filter(Boolean)
+                              .join(' · ')}
+                          </div>
                         </div>
                       </div>
                       <button
                         type="button"
-                        onClick={() =>
-                          setLinks((prev) => prev.filter((_, i) => i !== idx))
-                        }
-                        aria-label="Remove link"
-                        className="p-1 text-[#6E7681] hover:text-[#D96B6B] cursor-pointer shrink-0"
+                        disabled={applyingId !== null}
+                        onClick={() => void handleApplyLookup(resItem)}
+                        className="px-2.5 py-1 rounded-md text-[11px] font-medium bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] border border-[var(--border-subtle)] shrink-0 cursor-pointer disabled:opacity-50"
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
+                        {applyingId === resItem.id ? '...' : 'Apply'}
                       </button>
                     </div>
                   ))}
                 </div>
               )}
             </div>
-          )}
-
-          <div className="flex flex-wrap items-center justify-end gap-2 pt-3 border-t border-white/[0.08]">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-4 py-2 rounded-md text-xs font-medium text-[#9CA3AC] hover:text-[#F0F2F4] hover:bg-[#1F252F] transition-colors cursor-pointer"
-            >
-              Cancel
-            </button>
-            {!isEdit && (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void submit(true)}
-                className="px-4 py-2 rounded-md text-xs font-medium bg-[#171B22] hover:bg-[#1F252F] text-[#F0F2F4] transition-colors cursor-pointer"
-              >
-                Save & Add Another
-              </button>
-            )}
-            <button
-              type="submit"
-              disabled={busy}
-              className="px-5 py-2 rounded-md text-xs font-semibold btn-primary cursor-pointer disabled:opacity-60"
-            >
-              {busy ? 'Saving...' : isEdit ? 'Save Changes' : 'Add to Archive'}
-            </button>
           </div>
-        </form>
+        )}
       </div>
     </div>
   );

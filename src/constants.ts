@@ -223,6 +223,7 @@ export function normalizeGame(raw: GameRecord): GameRecord {
     tags: Array.isArray(raw.tags) ? raw.tags : [],
     links: Array.isArray(raw.links) ? raw.links : [],
     dlcs: Array.isArray(raw.dlcs) ? raw.dlcs : [],
+    achievements: Array.isArray(raw.achievements) ? raw.achievements : [],
     diary: Array.isArray(raw.diary) ? raw.diary : [],
     preservation: {
       storageLocation: raw.preservation?.storageLocation || '',

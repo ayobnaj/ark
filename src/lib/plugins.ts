@@ -1,8 +1,7 @@
 /**
  * @file src/lib/plugins.ts
  * Optional feature toggles persisted in `localStorage` (`ga-plugins-v1`), plus last-backup marker.
- * Both plugins default to `false` so the app stays minimal and strictly offline out of the box.
- * Enabling `metadataApis` only unlocks manual user-triggered lookup — never background requests.
+ * Plugins default to `false` so the app stays minimal and strictly offline out of the box.
  */
 import { PluginState } from '../types';
 
@@ -11,7 +10,6 @@ const LAST_EXPORT_STORAGE_KEY = 'ga-last-exported-at';
 
 export const DEFAULT_PLUGINS: PluginState = {
   timeEstimates: false,
-  metadataApis: false,
 };
 
 interface PluginDefinition {
@@ -29,13 +27,6 @@ export const PLUGIN_DEFINITIONS: PluginDefinition[] = [
       'Adds manual Main Story, Main + Extras, and 100% hour estimates to game records, comparison view, detail progress bars, and shortest-first sorting.',
     detail: '100% local & manual',
   },
-  {
-    id: 'metadataApis',
-    name: 'Metadata APIs',
-    description:
-      'Enables the optional manual Lookup button inside the game form and displays the Free Game APIs directory here. Never sends automatic or background requests.',
-    detail: 'Manual lookup only',
-  },
 ];
 
 export function normalizePluginState(raw: unknown): PluginState {
@@ -43,7 +34,6 @@ export function normalizePluginState(raw: unknown): PluginState {
   const obj = raw as Record<string, unknown>;
   return {
     timeEstimates: Boolean(obj.timeEstimates),
-    metadataApis: Boolean(obj.metadataApis),
   };
 }
 

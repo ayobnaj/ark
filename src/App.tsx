@@ -7,7 +7,7 @@
  *   ips, and customLists. `localStorage` holds UI prefs, plugin flags (`ga-plugins-v1`), and
  *   custom suggestions (`ga-custom-suggestions-v1`). Do NOT introduce Firebase or background sync.
  * - Network policy: Zero automatic API calls. External metadata lookup in `server.ts` is strictly
- *   opt-in via the `metadataApis` plugin and manual user click.
+ *   manual on user click and configured via Settings → APIs.
  * - UI conventions: Dark minimal `#090B0E` base / `#111419` surface / `#3B93FF` accent, English
  *   LTR, tabular numerals via `.font-num`.
  * - Key layouts (preserve unless user asks to change):
@@ -24,6 +24,7 @@
  *   to memoized children must stay wrapped in `useCallback`.
  */
 import React, {
+  Fragment,
   lazy,
   memo,
   Suspense,
@@ -35,17 +36,18 @@ import React, {
   useState,
 } from 'react';
 import {
-  Archive,
   ArrowDown,
   AlertCircle,
   ArrowLeft,
   ArrowUp,
   ArrowUpRight,
+  ArrowUpDown,
   BarChart3,
   Bookmark,
   Check,
   CheckCircle2,
   CheckSquare,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -75,6 +77,7 @@ import {
   Moon,
   MoreHorizontal,
   Palette,
+  PanelLeftClose,
   Plus,
   Puzzle,
   RefreshCw,
@@ -93,7 +96,9 @@ import {
 import { ConfirmModal } from './components/ConfirmModal';
 import { CoverArt } from './components/CoverArt';
 import {
+  buildFranchiseSuggestions,
   type FamousDlcEntry,
+  type FamousFranchiseEntry,
   type FamousGameEntry,
   loadCustomDlcSuggestions,
   loadCustomSuggestions,
@@ -520,10 +525,8 @@ export default function App() {
 
   const [ipModalOpen, setIpModalOpen] = useState(false);
   const [editingIp, setEditingIp] = useState<IpRecord | null>(null);
-  const [ipSearch, setIpSearch] = useState('');
   const [ipSort, setIpSort] = useState<'count' | 'name' | 'hours' | 'score'>('count');
   const [ipViewMode, setIpViewMode] = useState<'grid' | 'timeline'>('grid');
-  const [addToIpGameId, setAddToIpGameId] = useState('');
 
   const [listModalOpen, setListModalOpen] = useState(false);
   const [editingList, setEditingList] = useState<CustomListRecord | null>(null);
@@ -537,13 +540,12 @@ export default function App() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [bulkImportOpen, setBulkImportOpen] = useState(false);
-  const [suggestionsKind, setSuggestionsKind] = useState<'games' | 'dlcs'>('games');
+  const [suggestionsKind, setSuggestionsKind] = useState<'games' | 'dlcs' | 'franchises'>('games');
   const [famousListQuery, setFamousListQuery] = useState('');
   const [customSuggestions, setCustomSuggestions] =
     useState<FamousGameEntry[]>(loadCustomSuggestions);
   const [famousCatalog, setFamousCatalog] = useState<FamousGameEntry[]>([]);
   const [suggestionFilter, setSuggestionFilter] = useState<'all' | 'missing' | 'added'>('all');
-  const [suggestionsExpandedView, setSuggestionsExpandedView] = useState(false);
   const [suggestionsVisibleCount, setSuggestionsVisibleCount] = useState(40);
   const [newSugOpen, setNewSugOpen] = useState(false);
   const [newSugTitle, setNewSugTitle] = useState('');
@@ -554,14 +556,16 @@ export default function App() {
     useState<FamousDlcEntry[]>(loadCustomDlcSuggestions);
   const [famousDlcCatalog, setFamousDlcCatalog] = useState<FamousDlcEntry[]>([]);
   const [dlcSuggestionFilter, setDlcSuggestionFilter] = useState<'all' | 'owned' | 'added'>('all');
-  const [dlcSuggestionsExpandedView, setDlcSuggestionsExpandedView] = useState(false);
   const [dlcSuggestionsVisibleCount, setDlcSuggestionsVisibleCount] = useState(40);
   const [newDlcSugOpen, setNewDlcSugOpen] = useState(false);
   const [newDlcSugTitle, setNewDlcSugTitle] = useState('');
   const [newDlcSugParent, setNewDlcSugParent] = useState('');
-  const [newDlcSugDev, setNewDlcSugDev] = useState('');
   const [newDlcSugYear, setNewDlcSugYear] = useState('');
   const [newDlcSugType, setNewDlcSugType] = useState<DlcType>('DLC');
+  const [franchiseListQuery, setFranchiseListQuery] = useState('');
+  const [franchiseSuggestionFilter, setFranchiseSuggestionFilter] = useState<'all' | 'missing' | 'added'>('all');
+  const [franchiseSuggestionsVisibleCount, setFranchiseSuggestionsVisibleCount] = useState(40);
+  const [expandedFranchiseKey, setExpandedFranchiseKey] = useState<string | null>(null);
   const [apiAuthFilter, setApiAuthFilter] = useState<'all' | 'no-key' | 'free-key'>('all');
   const [settingsSearch, setSettingsSearch] = useState('');
   const [settingsCategory, setSettingsCategory] = useState<
@@ -593,6 +597,11 @@ export default function App() {
   const [cloudSyncPrefs, setCloudSyncPrefs] = useState<CloudSyncPrefs>(loadCloudSyncPrefs);
   const [syncingCloud, setSyncingCloud] = useState(false);
   const [spotlightGameId, setSpotlightGameId] = useState<string | null>(null);
+  const [searchDropdownOpen, setSearchDropdownOpen] = useState(false);
+  const [addMenuOpen, setAddMenuOpen] = useState(false);
+  const addMenuRef = useRef<HTMLDivElement | null>(null);
+  const [homeShelfTab, setHomeShelfTab] = useState<'recent' | 'playing' | 'favorites'>('recent');
+  const [homeCollectionFilter, setHomeCollectionFilter] = useState<'all' | 'ranked' | 'shelf'>('all');
   const [plugins, setPlugins] = useState<PluginState>(loadPluginState);
   const [lastExportedAt, setLastExportedAt] = useState<string | null>(loadLastExportedAt);
   const [backlogSort, setBacklogSort] = useState<'recent' | 'shortest'>('recent');
@@ -605,6 +614,7 @@ export default function App() {
   const [quickLoggedId, setQuickLoggedId] = useState<string | null>(null);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const searchContainerRef = useRef<HTMLDivElement | null>(null);
   const mainScrollRef = useRef<HTMLElement | null>(null);
   const importInputRef = useRef<HTMLInputElement | null>(null);
   const toastTimersRef = useRef<Map<string, number>>(new Map());
@@ -722,6 +732,17 @@ export default function App() {
       setBacklogSort('recent');
     }
   }, [plugins]);
+
+  useEffect(() => {
+    if (!addMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (addMenuRef.current && !addMenuRef.current.contains(e.target as Node)) {
+        setAddMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    return () => document.removeEventListener('mousedown', onPointerDown);
+  }, [addMenuOpen]);
 
   useEffect(() => {
     const onHashChange = () => {
@@ -875,10 +896,16 @@ export default function App() {
       } else if (e.key === 'Escape') {
         if (target === searchInputRef.current) {
           e.preventDefault();
-          if (searchQuery) setSearchQuery('');
+          if (searchDropdownOpen) {
+            setSearchDropdownOpen(false);
+          } else if (searchQuery) {
+            setSearchQuery('');
+          }
           searchInputRef.current?.blur();
           return;
         }
+        setSearchDropdownOpen(false);
+        setAddMenuOpen(false);
         setContextMenu(null);
         setPaletteOpen(false);
         setShortcutsOpen(false);
@@ -899,7 +926,21 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [openAddGame, searchQuery]);
+  }, [openAddGame, searchQuery, searchDropdownOpen]);
+
+  useEffect(() => {
+    if (!searchDropdownOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (
+        searchContainerRef.current &&
+        !searchContainerRef.current.contains(e.target as Node)
+      ) {
+        setSearchDropdownOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    return () => window.removeEventListener('mousedown', onPointerDown);
+  }, [searchDropdownOpen]);
 
   useEffect(() => {
     if (!contextMenu) return;
@@ -1002,7 +1043,16 @@ export default function App() {
 
   useEffect(() => {
     if (famousCatalog.length > 0) return;
-    if (route !== 'suggestions' && route !== 'dashboard' && !gameModalOpen) return;
+    if (
+      route !== 'suggestions' &&
+      route !== 'dashboard' &&
+      route !== 'lists' &&
+      !gameModalOpen &&
+      !searchDropdownOpen &&
+      searchQuery.trim().length === 0
+    ) {
+      return;
+    }
     let cancelled = false;
     void loadFamousGames().then((list) => {
       if (!cancelled && list.length > 0) setFamousCatalog(list);
@@ -1010,7 +1060,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [route, gameModalOpen, famousCatalog.length]);
+  }, [route, gameModalOpen, famousCatalog.length, searchDropdownOpen, searchQuery]);
 
   const allSuggestions = useMemo(() => {
     const seen = new Set<string>();
@@ -1023,6 +1073,11 @@ export default function App() {
     }
     return out;
   }, [customSuggestions, famousCatalog]);
+
+  const allFranchiseSuggestions = useMemo(
+    () => buildFranchiseSuggestions(allSuggestions),
+    [allSuggestions]
+  );
 
   const suggestedNextGames = useMemo(
     () =>
@@ -1125,10 +1180,9 @@ export default function App() {
     e.preventDefault();
     const t = newDlcSugTitle.trim();
     const p = newDlcSugParent.trim();
-    const d = newDlcSugDev.trim();
     const y = Math.round(Number(newDlcSugYear));
-    if (!t || !p || !d || !Number.isFinite(y) || y < 1950 || y > 2099) {
-      showToast('Enter a valid DLC title, base game, developer, and year (1950–2099).', 'error');
+    if (!t || !p || !Number.isFinite(y) || y < 1950 || y > 2099) {
+      showToast('Enter a valid DLC title, base game, and year (1950–2099).', 'error');
       return;
     }
     const key = `${p.toLowerCase()}|${t.toLowerCase()}|${y}`;
@@ -1143,18 +1197,102 @@ export default function App() {
       return;
     }
     const next: FamousDlcEntry[] = [
-      { title: t, parentGame: p, developer: d, releaseYear: y, type: newDlcSugType },
+      { title: t, parentGame: p, developer: '', releaseYear: y, type: newDlcSugType },
       ...customDlcSuggestions,
     ];
     setCustomDlcSuggestions(next);
     saveCustomDlcSuggestions(next);
     setNewDlcSugTitle('');
     setNewDlcSugParent('');
-    setNewDlcSugDev('');
     setNewDlcSugYear('');
     setNewDlcSugType('DLC');
     setNewDlcSugOpen(false);
     showToast(`Added "${t}" to DLC suggestions.`);
+  };
+
+  const handleAddFranchiseFromSuggestion = async (franchise: FamousFranchiseEntry) => {
+    const norm = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ');
+    const now = new Date().toISOString();
+    const fKey = norm(franchise.name);
+
+    let targetIp = ips.find((i) => norm(i.name) === fKey) ?? null;
+    const createdNewIp = !targetIp;
+    if (!targetIp) {
+      targetIp = {
+        id: uid(),
+        name: franchise.name,
+        cover: '',
+        background: '',
+        description: '',
+        createdAt: now,
+        updatedAt: now,
+      };
+      await saveIp(targetIp);
+      const savedIp = targetIp;
+      setIps((prev) => [...prev, savedIp]);
+    }
+
+    const toSave: GameRecord[] = [];
+    const createdGames: GameRecord[] = [];
+    const updatedMap = new Map<string, GameRecord>();
+
+    for (const entry of franchise.games) {
+      const tk = norm(entry.title);
+      const existing = gamesByNormalizedTitle.get(tk);
+      if (existing) {
+        if (!existing.ipId) {
+          const linked: GameRecord = {
+            ...existing,
+            ipId: targetIp.id,
+            updatedAt: now,
+          };
+          toSave.push(linked);
+          updatedMap.set(linked.id, linked);
+        }
+      } else {
+        const created = normalizeGame({
+          id: uid(),
+          title: entry.title,
+          cover: '',
+          background: '',
+          platforms: [],
+          edition: '',
+          genres: [],
+          personalScore: null,
+          notes: '',
+          developer: entry.developer || '',
+          releaseYear: entry.releaseYear || null,
+          status: 'backlog',
+          ipId: targetIp.id,
+          createdAt: now,
+          updatedAt: now,
+        });
+        toSave.push(created);
+        createdGames.push(created);
+      }
+    }
+
+    if (toSave.length > 0) {
+      await bulkSaveGames(toSave);
+      setGames((prev) => {
+        const patched = prev.map((g) => updatedMap.get(g.id) ?? g);
+        return createdGames.length > 0 ? [...createdGames, ...patched] : patched;
+      });
+      void refreshStorageEstimate();
+    }
+
+    if (createdNewIp && createdGames.length > 0) {
+      showToast(
+        `Added "${franchise.name}" with ${createdGames.length} ${createdGames.length === 1 ? 'game' : 'games'}.`
+      );
+    } else if (createdGames.length > 0 || updatedMap.size > 0) {
+      const parts: string[] = [];
+      if (createdGames.length > 0) parts.push(`${createdGames.length} added`);
+      if (updatedMap.size > 0) parts.push(`${updatedMap.size} linked`);
+      showToast(`Updated "${franchise.name}" (${parts.join(', ')}).`);
+    } else {
+      showToast(`"${franchise.name}" and its games are already in your archive.`, 'info');
+    }
   };
 
   const handleDeleteCustomDlcSuggestion = (entry: FamousDlcEntry) => {
@@ -1336,6 +1474,96 @@ export default function App() {
         .slice(0, 10),
     [games]
   );
+
+  const liveSearchResults = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const norm = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ');
+    if (!q) {
+      return {
+        libFranchises: [] as IpRecord[],
+        libGames: [] as GameRecord[],
+        libGamesTotal: 0,
+        sugFranchises: [] as FamousFranchiseEntry[],
+        sugGames: [] as FamousGameEntry[],
+      };
+    }
+
+    const libFranchises = ips
+      .filter(
+        (ip) =>
+          ip.name.toLowerCase().includes(q) ||
+          (ip.description || '').toLowerCase().includes(q)
+      )
+      .slice(0, 3);
+
+    const matchingLibGames = games
+      .filter((g) => {
+        const ipName = g.ipId ? ipMap.get(g.ipId)?.name || '' : '';
+        return (
+          g.title.toLowerCase().includes(q) ||
+          (g.developer || '').toLowerCase().includes(q) ||
+          (g.publisher || '').toLowerCase().includes(q) ||
+          ipName.toLowerCase().includes(q) ||
+          g.platforms.some((p) => p.toLowerCase().includes(q)) ||
+          g.genres.some((gn) => gn.toLowerCase().includes(q)) ||
+          (g.tags || []).some((t) => t.toLowerCase().includes(q)) ||
+          (g.releaseYear != null && String(g.releaseYear).includes(q))
+        );
+      })
+      .sort((a, b) => {
+        const aStarts = a.title.toLowerCase().startsWith(q) ? 0 : 1;
+        const bStarts = b.title.toLowerCase().startsWith(q) ? 0 : 1;
+        if (aStarts !== bStarts) return aStarts - bStarts;
+        return b.updatedAt.localeCompare(a.updatedAt);
+      });
+
+    const ipByNormName = new Map(ips.map((i) => [norm(i.name), i]));
+    const sugFranchises = allFranchiseSuggestions
+      .filter((f) => {
+        const matches =
+          f.name.toLowerCase().includes(q) ||
+          f.games.some((g) => g.title.toLowerCase().includes(q));
+        if (!matches) return false;
+        const existingIp = ipByNormName.get(norm(f.name));
+        if (!existingIp) return true;
+        return f.games.some((g) => !gamesByNormalizedTitle.has(norm(g.title)));
+      })
+      .slice(0, 3);
+
+    const sugGames = allSuggestions
+      .filter((entry) => {
+        if (existingTitleKeys.has(norm(entry.title))) return false;
+        return (
+          entry.title.toLowerCase().includes(q) ||
+          entry.developer.toLowerCase().includes(q) ||
+          (entry.aliases?.some((a) => a.toLowerCase().includes(q)) ?? false)
+        );
+      })
+      .sort((a, b) => {
+        const aStarts = a.title.toLowerCase().startsWith(q) ? 0 : 1;
+        const bStarts = b.title.toLowerCase().startsWith(q) ? 0 : 1;
+        if (aStarts !== bStarts) return aStarts - bStarts;
+        return 0;
+      })
+      .slice(0, 5);
+
+    return {
+      libFranchises,
+      libGames: matchingLibGames.slice(0, 6),
+      libGamesTotal: matchingLibGames.length,
+      sugFranchises,
+      sugGames,
+    };
+  }, [
+    searchQuery,
+    games,
+    ips,
+    ipMap,
+    allFranchiseSuggestions,
+    allSuggestions,
+    existingTitleKeys,
+    gamesByNormalizedTitle,
+  ]);
 
   const spotlightCandidates = useMemo(() => {
     const out: GameRecord[] = [];
@@ -1812,8 +2040,8 @@ export default function App() {
         await deleteCustomList(list.id);
         setCustomLists((prev) => prev.filter((item) => item.id !== list.id));
         setConfirmState(null);
-        if (route === 'list' && selectedListId === list.id) navigate('lists');
-        showToast('List deleted.');
+        if (route === 'list' && selectedListId === list.id) navigate('dashboard');
+        showToast('Collection deleted.');
       },
     });
   };
@@ -2381,7 +2609,7 @@ export default function App() {
   const alphaMode = sortBy === 'title-asc' || sortBy === 'title-desc';
 
   const activePageTitle =
-    route === 'dashboard'
+    route === 'dashboard' || route === 'lists'
       ? 'Home'
       : route === 'library'
         ? 'Library'
@@ -2391,10 +2619,8 @@ export default function App() {
             ? 'Franchises'
             : route === 'ip'
               ? selectedIp?.name || 'Franchise'
-              : route === 'lists'
-                ? 'Collections'
-                : route === 'list'
-                  ? selectedList?.name || 'Collection'
+              : route === 'list'
+                ? selectedList?.name || 'Collection'
                   : route === 'backlog'
                     ? 'Backlog'
                     : route === 'history'
@@ -2410,7 +2636,7 @@ export default function App() {
                               : selectedGame?.title || 'Game';
 
   return (
-    <div className="h-screen w-screen flex launcher-ambient text-[#F2F5F8] overflow-hidden">
+    <div className="h-screen w-screen flex launcher-ambient text-[var(--text-primary)] overflow-hidden">
       {/* Mobile Drawer Backdrop */}
       {mobileMenuOpen && (
         <div
@@ -2421,55 +2647,86 @@ export default function App() {
 
       {/* Flagship Glass Launcher Sidebar */}
       <aside
-        className={`fixed md:relative inset-y-0 left-0 z-40 flex flex-col bg-[#0B0D11]/95 backdrop-blur-xl border-r border-white/[0.06] transition-[transform,width] duration-200 shrink-0 w-[228px] ${
+        className={`fixed md:relative inset-y-0 left-0 z-40 flex flex-col bg-[var(--bg-sidebar)]/95 backdrop-blur-xl border-r border-[var(--border-subtle)] transition-[transform,width] duration-200 shrink-0 w-[228px] ${
           sidebarCollapsed ? 'md:w-[64px]' : 'md:w-[228px]'
         } ${mobileMenuOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'}`}
       >
-        {/* Seamless border-edge collapse/expand handle */}
-        <button
-          type="button"
-          onClick={() => setSidebarCollapsed((prev) => !prev)}
-          title={sidebarCollapsed ? 'Expand sidebar (Ctrl+B)' : 'Collapse sidebar (Ctrl+B)'}
-          aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-          aria-expanded={!sidebarCollapsed}
-          className="hidden md:flex items-center justify-center absolute -right-3 top-[68px] z-30 h-6 w-6 rounded-full bg-[#141820] border border-white/[0.14] text-[#9EA8B5] hover:text-white hover:bg-[#1F252F] hover:border-[#3B93FF]/70 shadow-lg transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3B93FF]"
-        >
-          {sidebarCollapsed ? (
-            <ChevronRight className="w-3.5 h-3.5" />
-          ) : (
-            <ChevronLeft className="w-3.5 h-3.5" />
-          )}
-        </button>
-
         <div
-          className={`h-[58px] flex items-center border-b border-white/[0.05] shrink-0 ${
-            sidebarCollapsed ? 'px-4 md:px-0 md:justify-center justify-between' : 'px-4 justify-between'
+          className={`h-[58px] flex items-center border-b border-[var(--border-subtle)] shrink-0 ${
+            sidebarCollapsed
+              ? 'px-3.5 md:px-0 md:justify-center justify-between'
+              : 'px-3.5 justify-between gap-2'
           }`}
         >
           <button
             type="button"
-            onClick={() => navigate('dashboard')}
-            aria-label="Game Archive"
-            title={sidebarCollapsed ? 'Game Archive' : undefined}
-            className={`flex items-center gap-2.5 min-w-0 cursor-pointer ${
+            onClick={() => {
+              if (sidebarCollapsed) {
+                setSidebarCollapsed(false);
+              } else {
+                navigate('dashboard');
+              }
+            }}
+            aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Game Archive'}
+            title={sidebarCollapsed ? 'Expand sidebar (Ctrl+B)' : 'Game Archive'}
+            className={`group flex items-center gap-2.5 min-w-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] rounded-lg ${
               sidebarCollapsed ? 'md:justify-center' : ''
             }`}
           >
-            <div className="w-7 h-7 rounded-md bg-[#171B22] border border-white/[0.1] flex items-center justify-center shrink-0">
-              <Archive className="w-3.5 h-3.5 text-[#3B93FF]" />
-            </div>
             <span
-              className={`text-[14px] font-semibold tracking-tight text-[#F2F5F8] whitespace-nowrap truncate ${
+              className="w-8 h-8 rounded-[10px] flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-[1.04]"
+              style={{
+                background: 'linear-gradient(135deg, var(--accent) 0%, var(--accent-end) 100%)',
+                boxShadow:
+                  '0 4px 14px -4px var(--accent-soft), inset 0 1px 0 rgba(255,255,255,0.28)',
+              }}
+            >
+              <svg
+                viewBox="0 0 24 24"
+                className="w-[18px] h-[18px]"
+                fill="none"
+                aria-hidden="true"
+              >
+                <path
+                  d="M7 4.5H17C18.1 4.5 19 5.4 19 6.5V8H5V6.5C5 5.4 5.9 4.5 7 4.5Z"
+                  fill="white"
+                  fillOpacity="0.48"
+                />
+                <rect x="4" y="8.5" width="16" height="11" rx="2.6" fill="white" />
+                <path d="M10.1 11.4L14.8 14L10.1 16.6V11.4Z" fill="var(--accent-end)" />
+              </svg>
+            </span>
+            <span
+              className={`min-w-0 flex items-baseline gap-[3px] whitespace-nowrap leading-none ${
                 sidebarCollapsed ? 'md:hidden' : ''
               }`}
             >
-              Game Archive
+              <span className="font-display text-[15px] font-bold tracking-[-0.03em] text-[var(--text-primary)]">
+                Game
+              </span>
+              <span className="font-display text-[15px] font-medium tracking-[-0.02em] text-[var(--text-secondary)]">
+                Archive
+              </span>
             </span>
           </button>
+
+          {!sidebarCollapsed && (
+            <button
+              type="button"
+              onClick={() => setSidebarCollapsed(true)}
+              title="Collapse sidebar (Ctrl+B)"
+              aria-label="Collapse sidebar"
+              aria-expanded={true}
+              className="hidden md:inline-flex items-center justify-center h-7 w-7 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+            >
+              <PanelLeftClose className="w-4 h-4" />
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => setMobileMenuOpen(false)}
-            className="md:hidden p-1.5 rounded-md text-[#9EA6B2] hover:text-[#F2F5F8] hover:bg-[#171B22] cursor-pointer"
+            className="md:hidden p-1.5 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer shrink-0"
             aria-label="Close menu"
           >
             <X className="w-4 h-4" />
@@ -2482,7 +2739,7 @@ export default function App() {
               icon={Home}
               label="Home"
               collapsed={sidebarCollapsed}
-              active={route === 'dashboard'}
+              active={route === 'dashboard' || route === 'lists' || route === 'list'}
               onClick={() => navigate('dashboard')}
             />
             <SidebarItem
@@ -2509,17 +2766,9 @@ export default function App() {
               badge={ips.length > 0 ? formatNumber(ips.length) : undefined}
               onClick={() => navigate('ips')}
             />
-            <SidebarItem
-              icon={Bookmark}
-              label="Collections"
-              collapsed={sidebarCollapsed}
-              active={route === 'lists' || route === 'list'}
-              badge={customLists.length > 0 ? formatNumber(customLists.length) : undefined}
-              onClick={() => navigate('lists')}
-            />
           </div>
 
-          <div className="border-t border-white/[0.06] pt-3 space-y-0.5">
+          <div className="border-t border-[var(--border-subtle)] pt-3 space-y-0.5">
             <SidebarItem
               icon={Clock}
               label="Backlog"
@@ -2545,9 +2794,9 @@ export default function App() {
           </div>
         </nav>
 
-        <div className={`border-t border-white/[0.07] shrink-0 space-y-2 py-2.5 ${sidebarCollapsed ? 'px-2.5 md:px-2' : 'px-2.5'}`}>
+        <div className={`border-t border-[var(--border-subtle)] shrink-0 space-y-2 py-2.5 ${sidebarCollapsed ? 'px-2.5 md:px-2' : 'px-2.5'}`}>
           <div
-            className={`px-2.5 flex items-center justify-between text-[11px] font-num text-[#6C7480] ${
+            className={`px-2.5 flex items-center justify-between text-[11px] font-num text-[var(--text-muted)] ${
               sidebarCollapsed ? 'md:hidden' : ''
             }`}
           >
@@ -2566,63 +2815,347 @@ export default function App() {
 
       {/* Main Column */}
       <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden">
-        <header className="relative h-[58px] px-4 sm:px-6 flex items-center justify-between gap-4 bg-[#090B0E]/72 backdrop-blur-xl border-b border-white/[0.05] shrink-0 z-20">
-          <div className="flex items-center gap-2.5 min-w-0 shrink-0">
+        <header className="relative h-[58px] px-4 sm:px-6 flex items-center justify-between gap-4 bg-[var(--bg-base)]/80 backdrop-blur-xl border-b border-[var(--border-subtle)] shrink-0 z-20">
+          <div className="flex items-center gap-2 min-w-0 shrink-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              className="md:hidden h-8 w-8 -ml-1 inline-flex items-center justify-center rounded-lg text-[#9EA8B5] hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer"
+              className="md:hidden h-8 w-8 -ml-1 inline-flex items-center justify-center rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
               aria-label="Open menu"
             >
               <Menu className="w-4 h-4" />
             </button>
-            <span className="hidden md:inline-block font-display text-[15px] font-semibold tracking-tight text-[#F2F5F8] whitespace-nowrap truncate max-w-[220px]">
+            <span className="hidden md:inline-block font-display text-[15px] font-semibold tracking-tight text-[var(--text-primary)] whitespace-nowrap truncate max-w-[220px]">
               {activePageTitle}
             </span>
           </div>
 
-          <div className="relative flex-1 min-w-0 max-w-lg">
-            <Search className="w-3.5 h-3.5 text-[#687382] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <div ref={searchContainerRef} className="relative flex-1 min-w-0 max-w-lg z-40">
+            <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               ref={searchInputRef}
               type="text"
               value={searchQuery}
+              onFocus={() => setSearchDropdownOpen(true)}
               onChange={(e) => {
-                const v = e.target.value;
-                setSearchQuery(v);
-                if (v.trim() && route !== 'library') {
+                setSearchQuery(e.target.value);
+                setSearchDropdownOpen(true);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && searchQuery.trim()) {
+                  e.preventDefault();
+                  setSearchDropdownOpen(false);
                   navigate('library');
                 }
               }}
-              placeholder="Search library, studio, or tag..."
-              className="w-full h-9 bg-white/[0.05] hover:bg-white/[0.07] focus:bg-[#111419] border border-white/[0.07] rounded-xl pl-10 pr-9 text-xs text-[#F2F5F8] placeholder-[#687382] focus:outline-none focus:border-[#3B93FF] transition-colors"
+              placeholder="Search games, franchises, or add new..."
+              className="w-full h-9 bg-[var(--bg-surface)]/80 hover:bg-[var(--bg-surface)] focus:bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl pl-10 pr-9 text-xs text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)] transition-colors"
             />
             {searchQuery ? (
               <button
                 type="button"
-                onClick={() => setSearchQuery('')}
+                onClick={() => {
+                  setSearchQuery('');
+                  searchInputRef.current?.focus();
+                }}
                 aria-label="Clear search"
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 rounded text-[#687382] hover:text-white cursor-pointer"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
             ) : (
-              <kbd className="hidden sm:inline-flex items-center justify-center absolute right-2.5 top-1/2 -translate-y-1/2 px-1.5 py-0.5 text-[10px] font-num text-[#687382] border border-white/[0.09] rounded-md pointer-events-none">
+              <kbd className="hidden sm:inline-flex items-center justify-center absolute right-2.5 top-1/2 -translate-y-1/2 px-1.5 py-0.5 text-[10px] font-num text-[var(--text-muted)] border border-[var(--border-subtle)] rounded-md pointer-events-none">
                 /
               </kbd>
             )}
+
+            {/* Floating Live Search Panel: Library matches above, Suggestions below */}
+            {searchDropdownOpen && searchQuery.trim().length > 0 && (() => {
+              const {
+                libFranchises,
+                libGames,
+                libGamesTotal,
+                sugFranchises,
+                sugGames,
+              } = liveSearchResults;
+              const hasLibResults = libFranchises.length > 0 || libGames.length > 0;
+              const hasSugResults = sugFranchises.length > 0 || sugGames.length > 0;
+
+              return (
+                <div
+                  role="listbox"
+                  aria-label="Search results"
+                  className="absolute left-0 right-0 top-[calc(100%+8px)] rounded-xl bg-[var(--bg-surface)] border border-[var(--border-strong)] shadow-2xl overflow-hidden max-h-[min(72vh,520px)] overflow-y-auto animate-fade-up"
+                >
+                  {!hasLibResults && !hasSugResults ? (
+                    <div className="px-4 py-7 text-center space-y-2">
+                      <p className="text-xs text-[var(--text-muted)]">
+                        No matching games or franchises for “{searchQuery.trim()}”.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSearchDropdownOpen(false);
+                          openAddGame();
+                        }}
+                        className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent)] hover:underline cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        Add manually
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-[var(--border-subtle)]">
+                      {/* Library Matches */}
+                      {hasLibResults && (
+                        <div className="p-2 space-y-0.5">
+                          <div className="flex items-center justify-between px-2.5 py-1">
+                            <span className="text-[11px] font-medium text-[var(--text-muted)]">
+                              In Your Library
+                            </span>
+                            {libGamesTotal > libGames.length && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSearchDropdownOpen(false);
+                                  navigate('library');
+                                }}
+                                className="text-[11px] text-[var(--accent)] hover:underline cursor-pointer"
+                              >
+                                View all {formatNumber(libGamesTotal)}
+                              </button>
+                            )}
+                          </div>
+
+                          {libFranchises.map((ip) => {
+                            const count = games.filter((g) => g.ipId === ip.id).length;
+                            return (
+                              <button
+                                key={`sr-ip-${ip.id}`}
+                                type="button"
+                                onClick={() => {
+                                  setSearchDropdownOpen(false);
+                                  navigate('ip', { ipId: ip.id });
+                                }}
+                                className="w-full flex items-center justify-between gap-3 px-2.5 py-2 rounded-lg hover:bg-[var(--bg-hover)] text-left transition-colors cursor-pointer"
+                              >
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  <div className="w-7 h-7 rounded-md bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-center justify-center shrink-0">
+                                    <Layers className="w-3.5 h-3.5 text-[var(--accent)]" />
+                                  </div>
+                                  <div className="min-w-0">
+                                    <div className="text-xs font-medium text-[var(--text-primary)] truncate">
+                                      {ip.name}
+                                    </div>
+                                    <div className="text-[11px] text-[var(--text-muted)] font-num">
+                                      Franchise · {count} {count === 1 ? 'title' : 'titles'}
+                                    </div>
+                                  </div>
+                                </div>
+                                <ChevronRight className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
+                              </button>
+                            );
+                          })}
+
+                          {libGames.map((g) => {
+                            const hrs = gameHoursMap.get(g.id) || 0;
+                            return (
+                              <button
+                                key={`sr-game-${g.id}`}
+                                type="button"
+                                onClick={() => {
+                                  setSearchDropdownOpen(false);
+                                  navigate('game', { gameId: g.id });
+                                }}
+                                className="w-full flex items-center justify-between gap-3 px-2.5 py-1.5 rounded-lg hover:bg-[var(--bg-hover)] text-left transition-colors cursor-pointer"
+                              >
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  <CoverArt
+                                    title={g.title}
+                                    src={g.cover}
+                                    className="w-7 h-9 card-corner-sm shrink-0"
+                                    placeholderTextClass="text-[8px]"
+                                  />
+                                  <div className="min-w-0">
+                                    <div className="text-xs font-medium text-[var(--text-primary)] truncate">
+                                      {g.title}
+                                    </div>
+                                    <div className="text-[11px] text-[var(--text-muted)] truncate">
+                                      {STATUS_META[g.status].label}
+                                      {g.releaseYear ? ` · ${g.releaseYear}` : ''}
+                                    </div>
+                                  </div>
+                                </div>
+                                <div className="text-right font-num text-[11px] text-[var(--text-secondary)] shrink-0">
+                                  {g.personalScore != null
+                                    ? `${formatNumber(g.personalScore, 1)}`
+                                    : hrs > 0
+                                    ? `${formatNumber(hrs, hrs >= 10 ? 0 : 1)}h`
+                                    : ''}
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {/* Suggestions Matches */}
+                      {hasSugResults && (
+                        <div className="p-2 space-y-0.5 bg-[var(--bg-base)]/40">
+                          <div className="flex items-center justify-between px-2.5 py-1">
+                            <span className="text-[11px] font-medium text-[var(--text-muted)]">
+                              Add from Suggestions
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setFamousListQuery(searchQuery.trim());
+                                setSuggestionsKind('games');
+                                setSearchDropdownOpen(false);
+                                navigate('suggestions');
+                              }}
+                              className="text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                            >
+                              Browse all
+                            </button>
+                          </div>
+
+                          {sugFranchises.map((f) => {
+                            const yearSpan =
+                              f.yearFrom > 0
+                                ? f.yearFrom === f.yearTo
+                                  ? String(f.yearFrom)
+                                  : `${f.yearFrom}–${f.yearTo}`
+                                : '';
+                            return (
+                              <div
+                                key={`sr-sug-f-${f.name}`}
+                                className="flex items-center justify-between gap-3 px-2.5 py-2 rounded-lg hover:bg-[var(--bg-hover)] transition-colors"
+                              >
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  <div className="w-7 h-7 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center justify-center shrink-0">
+                                    <Layers className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+                                  </div>
+                                  <div className="min-w-0">
+                                    <div className="text-xs font-medium text-[var(--text-primary)] truncate">
+                                      {f.name}
+                                    </div>
+                                    <div className="text-[11px] text-[var(--text-muted)] font-num truncate">
+                                      Franchise · {f.games.length} games
+                                      {yearSpan ? ` · ${yearSpan}` : ''}
+                                    </div>
+                                  </div>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    void handleAddFranchiseFromSuggestion(f);
+                                    setSearchDropdownOpen(false);
+                                  }}
+                                  className="px-2.5 py-1 rounded-md text-[11px] font-medium text-[var(--accent)] hover:bg-[var(--accent-soft)] transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+                                >
+                                  + Add All
+                                </button>
+                              </div>
+                            );
+                          })}
+
+                          {sugGames.map((entry) => (
+                            <div
+                              key={`sr-sug-g-${entry.title}-${entry.releaseYear}`}
+                              className="flex items-center justify-between gap-3 px-2.5 py-1.5 rounded-lg hover:bg-[var(--bg-hover)] transition-colors"
+                            >
+                              <div className="min-w-0 flex-1 pl-0.5">
+                                <div className="text-xs font-medium text-[var(--text-primary)] truncate">
+                                  {entry.title}
+                                </div>
+                                <div className="text-[11px] text-[var(--text-muted)] truncate">
+                                  {entry.developer} ·{' '}
+                                  <span className="font-num">{entry.releaseYear}</span>
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSearchDropdownOpen(false);
+                                  openAddFromSuggestion(entry);
+                                }}
+                                className="px-2.5 py-1 rounded-md text-[11px] font-medium text-[var(--accent)] hover:bg-[var(--accent-soft)] transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+                              >
+                                + Add
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div ref={addMenuRef} className="relative flex items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => openAddGame()}
-              title="Add game (Alt+N)"
+              aria-haspopup="menu"
+              aria-expanded={addMenuOpen}
+              onClick={() => setAddMenuOpen((prev) => !prev)}
+              title="Add new item"
               className="h-9 inline-flex items-center gap-1.5 px-4 rounded-xl text-xs font-semibold btn-primary cursor-pointer whitespace-nowrap"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Add Game</span>
+              <span className="hidden sm:inline">Add</span>
+              <ChevronDown
+                className={`w-3.5 h-3.5 opacity-80 transition-transform ${
+                  addMenuOpen ? 'rotate-180' : ''
+                }`}
+              />
             </button>
+
+            {addMenuOpen && (
+              <div
+                role="menu"
+                className="absolute right-0 top-full mt-2 z-50 w-44 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-2xl py-1.5 animate-fade-up"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setAddMenuOpen(false);
+                    openAddGame();
+                  }}
+                  className="w-full flex items-center gap-2.5 px-3 py-2 text-left text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
+                >
+                  <Gamepad2 className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                  <span>Game</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setAddMenuOpen(false);
+                    openAddIp();
+                  }}
+                  className="w-full flex items-center gap-2.5 px-3 py-2 text-left text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
+                >
+                  <FolderPlus className="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />
+                  <span>Franchise</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setAddMenuOpen(false);
+                    openAddList();
+                  }}
+                  className="w-full flex items-center gap-2.5 px-3 py-2 text-left text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
+                >
+                  <ListPlus className="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />
+                  <span>Collection</span>
+                </button>
+              </div>
+            )}
           </div>
         </header>
 
@@ -2652,169 +3185,135 @@ export default function App() {
             </div>
           ) : (
             <>
-              {/* HOME / DASHBOARD — Full-Bleed Cinematic Game Launcher Canvas */}
-              {route === 'dashboard' && (
-                <div className="animate-fade-up pb-12">
-                  {games.length === 0 ? (
-                    <div className="max-w-[760px] mx-auto rounded-2xl bg-[#111419]/90 border border-white/[0.07] p-10 sm:p-14 text-center space-y-5 mt-8 shadow-2xl">
-                      <div className="space-y-2.5 max-w-md mx-auto">
-                        <h1 className="font-display text-3xl font-bold tracking-tight text-[#F2F5F8]">
-                          Your personal game archive
+              {/* HOME / DASHBOARD — Tidy Editorial Archive Home + Merged Collections */}
+              {(route === 'dashboard' || route === 'lists') && (() => {
+                const shelfGames =
+                  homeShelfTab === 'playing'
+                    ? games
+                        .filter((g) => g.status === 'playing')
+                        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+                        .slice(0, 8)
+                    : homeShelfTab === 'favorites'
+                    ? favoriteGames.slice(0, 8)
+                    : recentGames.slice(0, 8);
+
+                const filteredCollections = customLists.filter((lst) => {
+                  if (homeCollectionFilter === 'ranked') return lst.isRanked;
+                  if (homeCollectionFilter === 'shelf') return !lst.isRanked;
+                  return true;
+                });
+
+                return (
+                  <div className="animate-fade-up max-w-[1280px] mx-auto px-1 sm:px-3 pt-3 pb-14 space-y-8">
+                    {games.length === 0 ? (
+                      <section className="py-20 max-w-md mx-auto text-center space-y-5">
+                        <h1 className="font-display text-3xl sm:text-4xl font-bold tracking-[-0.03em] text-[var(--text-primary)]">
+                          Game Archive
                         </h1>
-                        <p className="text-sm text-[#9EA8B5] leading-6">
-                          Catalog titles, developers, ownership formats, sessions, ratings,
-                          and reference links offline on your device.
-                        </p>
-                      </div>
-                      <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
-                        <button
-                          type="button"
-                          onClick={() => openAddGame()}
-                          className="h-10 inline-flex items-center gap-1.5 px-5 rounded-xl text-xs font-semibold btn-primary cursor-pointer"
-                        >
-                          <Plus className="w-4 h-4" />
-                          Add First Game
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void handleLoadSample()}
-                          className="h-10 px-5 rounded-xl text-xs font-medium text-[#D8DEE6] hover:text-white bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.1] transition-colors cursor-pointer"
-                        >
-                          Load Sample Archive
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    <div>
-                      {/* Full-bleed edge-to-edge Spotlight Hero melting directly into #090B0E */}
-                      {featuredGame && (
-                        <section className="hero-surface relative -mx-4 sm:-mx-5 -mt-4 overflow-hidden min-h-[380px] sm:min-h-[430px] flex flex-col justify-end">
-                          {(featuredGame.background || featuredGame.cover) && (
-                            <img
-                              key={featuredGame.id}
-                              src={featuredGame.background || featuredGame.cover}
-                              alt=""
-                              aria-hidden="true"
-                              decoding="async"
-                              referrerPolicy="no-referrer"
-                              className="absolute inset-0 w-full h-full object-cover opacity-55 transition-opacity duration-500 pointer-events-none"
-                            />
-                          )}
-                          <div className="hero-overlay-t absolute inset-0" />
-                          <div className="hero-overlay-r absolute inset-0" />
-
-                          <div className="relative max-w-[1400px] w-full mx-auto px-4 sm:px-7 pt-14 pb-8 grid grid-cols-1 lg:grid-cols-[1fr_276px] gap-8 items-end">
-                            <div className="flex items-end gap-6 min-w-0">
-                              <button
-                                type="button"
-                                onClick={() => navigate('game', { gameId: featuredGame.id })}
-                                aria-label={`Open ${featuredGame.title}`}
-                                className="hidden sm:block shrink-0 rounded-xl overflow-hidden ring-1 ring-white/[0.16] shadow-[0_28px_64px_-12px_rgba(0,0,0,0.9)] hover:ring-white/40 transition-all cursor-pointer"
-                              >
-                                <CoverArt
-                                  title={featuredGame.title}
-                                  src={featuredGame.cover}
-                                  className="w-[126px] md:w-[148px] aspect-[2/3]"
-                                />
-                              </button>
-
-                              <div className="flex-1 min-w-0 space-y-3">
-                                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
-                                  <span
-                                    className={`font-semibold ${
-                                      STATUS_META[featuredGame.status].textClass
-                                    }`}
-                                  >
-                                    {STATUS_META[featuredGame.status].label}
-                                  </span>
-                                  {featuredGame.releaseYear && (
-                                    <>
-                                      <span className="text-[#687382]" aria-hidden="true">·</span>
-                                      <span className="text-[#C5CEDB] font-num">
-                                        {featuredGame.releaseYear}
-                                      </span>
-                                    </>
-                                  )}
-                                  {featuredGame.developer && (
-                                    <>
-                                      <span className="text-[#687382]" aria-hidden="true">·</span>
-                                      <span className="text-[#C5CEDB] truncate max-w-[220px]">
-                                        {featuredGame.developer}
-                                      </span>
-                                    </>
-                                  )}
-                                  {featuredGame.platforms.length > 0 && (
-                                    <>
-                                      <span className="text-[#687382]" aria-hidden="true">·</span>
-                                      <span className="text-[#9EA8B5] truncate max-w-[240px]">
-                                        {featuredGame.platforms.slice(0, 3).join(', ')}
-                                      </span>
-                                    </>
-                                  )}
-                                </div>
-
-                                <h1 className="font-display text-3xl sm:text-4xl lg:text-[42px] font-bold text-white tracking-[-0.03em] leading-[1.06]">
-                                  <button
-                                    type="button"
-                                    onClick={() => navigate('game', { gameId: featuredGame.id })}
-                                    className="text-left hover:text-[#EAF2FF] transition-colors line-clamp-2 cursor-pointer"
-                                  >
-                                    {featuredGame.title}
-                                  </button>
-                                </h1>
-
-                                {featuredGame.notes?.trim() && (
-                                  <p className="text-xs sm:text-[13px] text-[#C5CEDB]/90 leading-relaxed line-clamp-2 max-w-xl">
-                                    {featuredGame.notes.trim()}
-                                  </p>
-                                )}
-
-                                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#9EA8B5]">
-                                  <span>
-                                    Hours{' '}
-                                    <strong className="font-num text-white font-semibold">
-                                      {formatNumber(gameHoursMap.get(featuredGame.id) || 0, 1)}h
-                                    </strong>
-                                  </span>
-                                  {featuredGame.personalScore != null && (
-                                    <span>
-                                      Score{' '}
-                                      <strong className="font-num text-white font-semibold">
-                                        {formatNumber(featuredGame.personalScore, 1)} / 10
-                                      </strong>
+                        <div className="flex flex-wrap items-center justify-center gap-2.5">
+                          <button
+                            type="button"
+                            onClick={() => openAddGame()}
+                            className="h-9 inline-flex items-center gap-1.5 px-4 rounded-lg text-xs font-semibold btn-primary cursor-pointer"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            Add Game
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleLoadSample()}
+                            className="h-9 px-4 rounded-lg text-xs font-medium text-[var(--text-primary)] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] transition-colors cursor-pointer"
+                          >
+                            Load Sample
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => navigate('suggestions')}
+                            className="h-9 px-3 text-xs font-medium text-[var(--accent)] hover:underline cursor-pointer"
+                          >
+                            Suggestions
+                          </button>
+                        </div>
+                      </section>
+                    ) : (
+                      <>
+                        {/* Band 1: Clean Asymmetric Spotlight */}
+                        {featuredGame && (
+                          <section className="space-y-5">
+                            <div className="grid grid-cols-1 lg:grid-cols-[1fr_340px] xl:grid-cols-[1fr_420px] gap-6 items-stretch">
+                              <div className="flex flex-col justify-between gap-5 py-1 min-w-0">
+                                <div className="space-y-3">
+                                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[var(--text-secondary)]">
+                                    <span className="font-medium text-[var(--accent)]">
+                                      {STATUS_META[featuredGame.status].label}
                                     </span>
-                                  )}
-                                  <span className="text-[#687382]">
-                                    Updated {timeAgo(featuredGame.updatedAt)}
-                                  </span>
+                                    {featuredGame.releaseYear && (
+                                      <>
+                                        <span className="text-[var(--text-muted)]" aria-hidden="true">·</span>
+                                        <span className="font-num">{featuredGame.releaseYear}</span>
+                                      </>
+                                    )}
+                                    {featuredGame.developer && (
+                                      <>
+                                        <span className="text-[var(--text-muted)]" aria-hidden="true">·</span>
+                                        <span className="truncate max-w-[200px]">
+                                          {featuredGame.developer}
+                                        </span>
+                                      </>
+                                    )}
+                                  </div>
+
+                                  <h1 className="font-display text-3xl sm:text-4xl lg:text-[40px] font-bold tracking-[-0.03em] leading-[1.06] text-[var(--text-primary)]">
+                                    <button
+                                      type="button"
+                                      onClick={() => navigate('game', { gameId: featuredGame.id })}
+                                      className="text-left hover:text-[var(--accent)] transition-colors line-clamp-2 cursor-pointer"
+                                    >
+                                      {featuredGame.title}
+                                    </button>
+                                  </h1>
+
+                                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-num text-[var(--text-secondary)]">
+                                    <span className="text-[var(--text-primary)] font-medium">
+                                      {formatNumber(gameHoursMap.get(featuredGame.id) || 0, 1)}h
+                                    </span>
+                                    {featuredGame.personalScore != null && (
+                                      <>
+                                        <span className="text-[var(--text-muted)]" aria-hidden="true">·</span>
+                                        <span className="text-[var(--text-primary)] font-medium">
+                                          {formatNumber(featuredGame.personalScore, 1)}/10
+                                        </span>
+                                      </>
+                                    )}
+                                  </div>
                                 </div>
 
-                                <div className="flex flex-wrap items-center gap-2.5 pt-2">
+                                <div className="flex flex-wrap items-center gap-2">
                                   <button
                                     type="button"
                                     onClick={() => navigate('game', { gameId: featuredGame.id })}
-                                    className="h-10 inline-flex items-center gap-2 px-5 rounded-xl text-xs font-semibold btn-primary cursor-pointer whitespace-nowrap"
+                                    className="h-9 inline-flex items-center gap-1.5 px-4 rounded-lg text-xs font-semibold btn-primary cursor-pointer whitespace-nowrap"
                                   >
-                                    Open Game
+                                    Open
                                     <ArrowUpRight className="w-3.5 h-3.5" />
                                   </button>
                                   <button
                                     type="button"
                                     onClick={() => openLogSession(featuredGame)}
-                                    className="h-10 inline-flex items-center gap-1.5 px-4 rounded-xl text-xs font-medium bg-white/[0.08] hover:bg-white/[0.15] backdrop-blur-md text-white border border-white/[0.12] transition-colors cursor-pointer whitespace-nowrap"
+                                    className="h-9 inline-flex items-center gap-1.5 px-3.5 rounded-lg text-xs font-medium text-[var(--text-primary)] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] transition-colors cursor-pointer whitespace-nowrap"
                                   >
                                     <Plus className="w-3.5 h-3.5" />
-                                    Log Session
+                                    Log
                                   </button>
                                   <button
                                     type="button"
                                     disabled={quickLoggingId === featuredGame.id}
                                     onClick={() => void handleQuickLogHour(featuredGame)}
                                     title="Quick log +1h today"
-                                    className={`h-10 inline-flex items-center gap-1 px-3.5 rounded-xl text-xs font-num font-semibold border backdrop-blur-md transition-colors cursor-pointer btn-press disabled:opacity-60 whitespace-nowrap ${
+                                    className={`h-9 inline-flex items-center gap-1 px-3 rounded-lg text-xs font-num font-medium border transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap ${
                                       quickLoggedId === featuredGame.id
-                                        ? 'bg-[#173022]/90 border-[#5FB37A]/50 text-[#7AD497]'
-                                        : 'bg-white/[0.06] hover:bg-white/[0.13] text-[#E4E9F0] border-white/[0.12]'
+                                        ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)]'
+                                        : 'bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border-[var(--border-subtle)]'
                                     }`}
                                   >
                                     {quickLoggedId === featuredGame.id ? (
@@ -2829,71 +3328,88 @@ export default function App() {
                                   <button
                                     type="button"
                                     onClick={() => void handleToggleFavorite(featuredGame)}
-                                    title={featuredGame.isFavorite ? 'Remove from Favorites' : 'Add to Favorites'}
                                     aria-label={featuredGame.isFavorite ? 'Remove from Favorites' : 'Add to Favorites'}
-                                    className={`h-10 w-10 inline-flex items-center justify-center rounded-xl border backdrop-blur-md transition-colors cursor-pointer ${
+                                    title={featuredGame.isFavorite ? 'Remove from Favorites' : 'Add to Favorites'}
+                                    className={`h-9 w-9 inline-flex items-center justify-center rounded-lg border transition-colors cursor-pointer ${
                                       featuredGame.isFavorite
-                                        ? 'bg-[#E3B864]/18 border-[#E3B864]/45 text-[#E8C272]'
-                                        : 'bg-white/[0.06] hover:bg-white/[0.13] text-[#9EA8B5] hover:text-white border-white/[0.12]'
+                                        ? 'bg-[#E3B864]/15 border-[#E3B864]/45 text-[#E3B864]'
+                                        : 'bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)] border-[var(--border-subtle)]'
                                     }`}
                                   >
-                                    <Star className={`w-4 h-4 ${featuredGame.isFavorite ? 'fill-[#E8C272]' : ''}`} />
+                                    <Star className={`w-3.5 h-3.5 ${featuredGame.isFavorite ? 'fill-[#E3B864]' : ''}`} />
                                   </button>
                                 </div>
                               </div>
+
+                              <button
+                                type="button"
+                                onClick={() => navigate('game', { gameId: featuredGame.id })}
+                                aria-label={`Open ${featuredGame.title}`}
+                                className="group relative card-corner overflow-hidden border border-[var(--border-subtle)] bg-[var(--bg-surface)] min-h-[210px] lg:min-h-[250px] lg:h-full cursor-pointer text-left"
+                              >
+                                {featuredGame.background || featuredGame.cover ? (
+                                  <img
+                                    key={featuredGame.id}
+                                    src={featuredGame.background || featuredGame.cover}
+                                    alt={featuredGame.title}
+                                    decoding="async"
+                                    referrerPolicy="no-referrer"
+                                    className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
+                                  />
+                                ) : (
+                                  <CoverArt
+                                    title={featuredGame.title}
+                                    className="w-full h-full"
+                                    placeholderTextClass="text-2xl"
+                                  />
+                                )}
+                              </button>
                             </div>
 
-                            {/* Floating Glass Spotlight Switcher Filmstrip */}
-                            <div className="flex flex-row lg:flex-col gap-2 overflow-x-auto lg:overflow-y-auto pb-1 lg:pb-0">
-                              {spotlightCandidates.map((cand) => {
-                                const isActive = cand.id === featuredGame.id;
-                                const hrs = gameHoursMap.get(cand.id) || 0;
-                                return (
-                                  <button
-                                    key={`spot-${cand.id}`}
-                                    type="button"
-                                    onClick={() => setSpotlightGameId(cand.id)}
-                                    onDoubleClick={() => navigate('game', { gameId: cand.id })}
-                                    className={`relative flex items-center gap-3 p-2 rounded-xl text-left transition-all cursor-pointer shrink-0 lg:shrink min-w-[180px] lg:min-w-0 backdrop-blur-md ${
-                                      isActive
-                                        ? 'bg-white/[0.12] text-white ring-1 ring-inset ring-white/[0.18] shadow-lg'
-                                        : 'bg-[#090B0E]/45 text-[#B4BDC9] hover:bg-white/[0.08] hover:text-white ring-1 ring-inset ring-white/[0.06]'
-                                    }`}
-                                  >
-                                    {isActive && (
-                                      <span
-                                        aria-hidden="true"
-                                        className="hidden lg:block absolute left-0 top-1/2 -translate-y-1/2 w-[3px] h-6 rounded-full bg-[#3B93FF]"
+                            {spotlightCandidates.length > 1 && (
+                              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
+                                {spotlightCandidates.map((cand) => {
+                                  const isActive = cand.id === featuredGame.id;
+                                  const hrs = gameHoursMap.get(cand.id) || 0;
+                                  return (
+                                    <button
+                                      key={`spot-${cand.id}`}
+                                      type="button"
+                                      onClick={() => setSpotlightGameId(cand.id)}
+                                      onDoubleClick={() => navigate('game', { gameId: cand.id })}
+                                      className={`flex items-center gap-2.5 p-1.5 rounded-lg text-left border transition-colors cursor-pointer ${
+                                        isActive
+                                          ? 'bg-[var(--bg-surface)] border-[var(--accent)]/60 text-[var(--text-primary)]'
+                                          : 'bg-transparent border-[var(--border-subtle)] hover:bg-[var(--bg-surface)]/60 text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                                      }`}
+                                    >
+                                      <CoverArt
+                                        title={cand.title}
+                                        src={cand.cover}
+                                        className="w-8 h-11 card-corner-sm shrink-0"
+                                        placeholderTextClass="text-[8px]"
                                       />
-                                    )}
-                                    <CoverArt
-                                      title={cand.title}
-                                      src={cand.cover}
-                                      className="w-10 h-[54px] rounded-lg shrink-0 ring-1 ring-white/[0.08]"
-                                      placeholderTextClass="text-[9px]"
-                                    />
-                                    <div className="min-w-0 flex-1 space-y-0.5">
-                                      <div className="text-xs font-semibold truncate">
-                                        {cand.title}
+                                      <div className="min-w-0 flex-1 space-y-0.5">
+                                        <div className="text-[11px] font-medium truncate">
+                                          {cand.title}
+                                        </div>
+                                        <div className="text-[11px] font-num text-[var(--text-muted)] truncate">
+                                          {hrs > 0
+                                            ? `${formatNumber(hrs, hrs >= 10 ? 0 : 1)}h`
+                                            : STATUS_META[cand.status].label}
+                                        </div>
                                       </div>
-                                      <div className="text-[11px] text-[#8E99A8] font-num truncate">
-                                        {hrs > 0
-                                          ? `${formatNumber(hrs, hrs >= 10 ? 0 : 1)}h`
-                                          : STATUS_META[cand.status].label}
-                                      </div>
-                                    </div>
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          </div>
-                        </section>
-                      )}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </section>
+                        )}
 
-                      {/* Open Hairline Metric Band + Shelves */}
-                      <div className="max-w-[1400px] mx-auto px-0 sm:px-2 space-y-9 mt-2">
-                        <section className="flex flex-wrap items-center justify-between gap-4 py-4 border-y border-white/[0.06]">
-                          <div className="grid grid-cols-3 sm:grid-cols-6 gap-x-8 gap-y-4 flex-1 min-w-0">
+                        {/* Band 2: Clean Hairline Archive Metrics Strip */}
+                        <section className="border-y border-[var(--border-subtle)] py-4 flex flex-wrap items-center justify-between gap-5">
+                          <div className="grid grid-cols-2 sm:grid-cols-5 gap-x-8 gap-y-3 flex-1 min-w-0">
                             <button
                               type="button"
                               onClick={() => {
@@ -2902,10 +3418,10 @@ export default function App() {
                               }}
                               className="text-left group cursor-pointer"
                             >
-                              <div className="font-num text-xl sm:text-2xl font-bold text-[#F2F5F8] group-hover:text-[#3B93FF] transition-colors">
+                              <div className="font-num text-xl font-semibold text-[var(--text-primary)] group-hover:text-[var(--accent)] transition-colors">
                                 {formatNumber(games.length)}
                               </div>
-                              <div className="text-[11px] text-[#687382] mt-0.5">Titles</div>
+                              <div className="text-[11px] text-[var(--text-muted)]">Titles</div>
                             </button>
                             <button
                               type="button"
@@ -2915,52 +3431,42 @@ export default function App() {
                               }}
                               className="text-left group cursor-pointer"
                             >
-                              <div className="font-num text-xl sm:text-2xl font-bold text-[#7AD497] group-hover:brightness-110 transition-all">
+                              <div className="font-num text-xl font-semibold text-[var(--text-primary)] group-hover:text-[var(--accent)] transition-colors">
                                 {formatNumber(statusCounts.completed)}
                               </div>
-                              <div className="text-[11px] text-[#687382] mt-0.5">Completed</div>
+                              <div className="text-[11px] text-[var(--text-muted)]">Completed</div>
                             </button>
                             <button
                               type="button"
                               onClick={() => navigate('backlog')}
                               className="text-left group cursor-pointer"
                             >
-                              <div className="font-num text-xl sm:text-2xl font-bold text-[#F2F5F8] group-hover:text-[#3B93FF] transition-colors">
+                              <div className="font-num text-xl font-semibold text-[var(--text-primary)] group-hover:text-[var(--accent)] transition-colors">
                                 {formatNumber(backlogGames.length)}
                               </div>
-                              <div className="text-[11px] text-[#687382] mt-0.5">Backlog</div>
+                              <div className="text-[11px] text-[var(--text-muted)]">Backlog</div>
                             </button>
                             <button
                               type="button"
                               onClick={() => navigate('history')}
                               className="text-left group cursor-pointer"
                             >
-                              <div className="font-num text-xl sm:text-2xl font-bold text-[#F2F5F8] group-hover:text-[#3B93FF] transition-colors">
+                              <div className="font-num text-xl font-semibold text-[var(--text-primary)] group-hover:text-[var(--accent)] transition-colors">
                                 {formatNumber(totalLoggedHours, 0)}h
                               </div>
-                              <div className="text-[11px] text-[#687382] mt-0.5">Logged</div>
+                              <div className="text-[11px] text-[var(--text-muted)]">Hours</div>
                             </button>
                             <button
                               type="button"
                               onClick={() => navigate('statistics')}
                               className="text-left group cursor-pointer"
                             >
-                              <div className="font-num text-xl sm:text-2xl font-bold text-[#F2F5F8] group-hover:text-[#3B93FF] transition-colors">
+                              <div className="font-num text-xl font-semibold text-[var(--text-primary)] group-hover:text-[var(--accent)] transition-colors">
                                 {avgArchiveScore != null
                                   ? formatNumber(avgArchiveScore, 1)
                                   : '—'}
                               </div>
-                              <div className="text-[11px] text-[#687382] mt-0.5">Avg Score</div>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => navigate('favorites')}
-                              className="text-left group cursor-pointer"
-                            >
-                              <div className="font-num text-xl sm:text-2xl font-bold text-[#E8C272] group-hover:brightness-110 transition-all">
-                                {formatNumber(favoriteGames.length)}
-                              </div>
-                              <div className="text-[11px] text-[#687382] mt-0.5">Favorites</div>
+                              <div className="text-[11px] text-[var(--text-muted)]">Avg</div>
                             </button>
                           </div>
 
@@ -2968,294 +3474,97 @@ export default function App() {
                             <button
                               type="button"
                               onClick={pickRandomBacklog}
-                              className="h-9 inline-flex items-center gap-2 px-4 rounded-xl text-xs font-medium text-[#E4E9F0] bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.09] transition-colors cursor-pointer shrink-0"
+                              className="h-8 inline-flex items-center gap-1.5 px-3.5 rounded-lg text-xs font-medium text-[var(--text-primary)] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] transition-colors cursor-pointer shrink-0 whitespace-nowrap"
                             >
-                              <Shuffle className="w-3.5 h-3.5 text-[#3B93FF]" />
-                              Pick Random
+                              <Shuffle className="w-3.5 h-3.5 text-[var(--accent)]" />
+                              Random
                             </button>
                           )}
                         </section>
 
-                        {/* Shelf 1: Recent Games (Widescreen Lead Card + Gallery Portrait Cards) */}
-                        <section className="space-y-3.5">
-                          <div className="flex items-center justify-between">
-                            <h2 className="font-display text-lg font-bold tracking-tight text-[#F2F5F8]">
-                              Recent Games
-                            </h2>
-                            <button
-                              type="button"
-                              onClick={() => navigate('library')}
-                              className="text-xs text-[#9EA8B5] hover:text-white transition-colors cursor-pointer"
-                            >
-                              View library
-                            </button>
-                          </div>
-                          <div className="flex gap-3.5 overflow-x-auto pb-2 -mx-1 px-1 snap-x snap-mandatory">
-                            {recentGames[0] && (() => {
-                              const lead = recentGames[0];
-                              const leadHrs = gameHoursMap.get(lead.id) || 0;
-                              const leadMeta = STATUS_META[lead.status];
-                              return (
-                                <div
-                                  key={`lead-${lead.id}`}
-                                  role="button"
-                                  tabIndex={0}
-                                  aria-label={lead.title}
-                                  onClick={() => handleOpenGameCard(lead)}
-                                  onKeyDown={(e) => {
-                                    if (e.key === 'Enter' || e.key === ' ') {
-                                      e.preventDefault();
-                                      handleOpenGameCard(lead);
-                                    }
-                                  }}
-                                  onContextMenu={(e) => handleContextMenu(e, lead)}
-                                  className="group relative w-[336px] shrink-0 snap-start cursor-pointer select-none rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3B93FF] focus-visible:ring-offset-2 focus-visible:ring-offset-[#090B0E]"
-                                >
-                                  <div className="relative h-[204px] rounded-xl overflow-hidden ring-1 ring-white/[0.08] group-hover:ring-white/[0.24] card-lift bg-[#111419]">
-                                    {(lead.background || lead.cover) ? (
-                                      <img
-                                        src={lead.background || lead.cover}
-                                        alt={lead.title}
-                                        decoding="async"
-                                        referrerPolicy="no-referrer"
-                                        className="poster-img w-full h-full object-cover"
-                                      />
-                                    ) : (
-                                      <CoverArt
-                                        title={lead.title}
-                                        className="w-full h-full"
-                                        placeholderTextClass="text-2xl"
-                                      />
-                                    )}
-                                    <div className="poster-scrim absolute inset-0">
-                                      <div className="absolute inset-0 bg-gradient-to-t from-[#090B0E]/92 via-[#090B0E]/18 to-transparent" />
-                                      <div className="absolute top-2.5 right-2.5 flex items-center gap-1.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-200">
-                                        <button
-                                          type="button"
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            openEditGame(lead);
-                                          }}
-                                          aria-label="Edit"
-                                          className="scrim-btn p-1.5 rounded-lg backdrop-blur-sm border transition-colors cursor-pointer"
-                                        >
-                                          <Edit3 className="w-3.5 h-3.5" />
-                                        </button>
-                                        <button
-                                          type="button"
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            handleContextMenu(e, lead);
-                                          }}
-                                          aria-label="More"
-                                          className="scrim-btn p-1.5 rounded-lg backdrop-blur-sm border transition-colors cursor-pointer"
-                                        >
-                                          <MoreHorizontal className="w-3.5 h-3.5" />
-                                        </button>
-                                      </div>
-                                      <div className="absolute bottom-3 left-3.5 right-3.5 flex items-end justify-between gap-2">
-                                        <span className="text-[11px] font-medium text-[#D8DEE6]">
-                                          Last active {timeAgo(lead.updatedAt)}
-                                        </span>
-                                        {leadHrs > 0 && (
-                                          <span className="text-xs font-num font-semibold text-white">
-                                            {formatNumber(leadHrs, 1)}h
-                                          </span>
-                                        )}
-                                      </div>
-                                    </div>
-                                  </div>
-                                  <div className="pt-2 space-y-0.5">
-                                    <div className="flex items-center gap-1.5">
-                                      <span className="text-[13px] font-semibold text-[#F2F5F8] truncate flex-1">
-                                        {lead.title}
-                                      </span>
-                                      {lead.isFavorite && (
-                                        <Star className="w-3 h-3 text-[#E8C272] fill-[#E8C272] shrink-0" />
-                                      )}
-                                    </div>
-                                    <div className="flex items-center justify-between gap-2 text-[11px]">
-                                      <span className={`truncate ${leadMeta.textClass}`}>
-                                        {leadMeta.label}
-                                      </span>
-                                      <span className="font-num text-[#8E99A8] shrink-0">
-                                        {lead.personalScore != null
-                                          ? formatNumber(lead.personalScore, 1)
-                                          : lead.releaseYear
-                                            ? String(lead.releaseYear)
-                                            : ''}
-                                      </span>
-                                    </div>
-                                  </div>
-                                </div>
-                              );
-                            })()}
-                            {recentGames.slice(1).map((g) => (
-                              <GamePosterCard
-                                key={g.id}
-                                game={g}
-                                hours={gameHoursMap.get(g.id) || 0}
-                                className="w-[136px] shrink-0 snap-start"
-                                onOpenGame={handleOpenGameCard}
-                                onEditGame={openEditGame}
-                                onContextMenuGame={handleContextMenu}
-                              />
-                            ))}
-                          </div>
-                        </section>
-
-                        {/* Shelf 2: Favorites */}
-                        <section className="space-y-3.5">
-                          <div className="flex items-center justify-between">
-                            <h2 className="font-display text-lg font-bold tracking-tight text-[#F2F5F8]">
-                              Favorites
-                              <span className="ml-2.5 text-sm font-num font-normal text-[#687382]">
-                                {formatNumber(favoriteGames.length)}
-                              </span>
-                            </h2>
-                            {favoriteGames.length > 0 && (
-                              <button
-                                type="button"
-                                onClick={() => navigate('favorites')}
-                                className="text-xs text-[#9EA8B5] hover:text-white transition-colors cursor-pointer"
-                              >
-                                View all
-                              </button>
-                            )}
-                          </div>
-                          {favoriteGames.length === 0 ? (
-                            <div className="bg-[#111419]/80 border border-white/[0.06] rounded-xl px-4 py-3 text-xs text-[#687382]">
-                              No favorites yet — star any game to pin it here.
-                            </div>
-                          ) : (
-                            <div className="flex gap-3.5 overflow-x-auto pb-2 -mx-1 px-1 snap-x snap-mandatory">
-                              {favoriteGames.slice(0, 10).map((g) => (
-                                <GamePosterCard
-                                  key={`fav-${g.id}`}
-                                  game={g}
-                                  hours={gameHoursMap.get(g.id) || 0}
-                                  className="w-[136px] shrink-0 snap-start"
-                                  onOpenGame={handleOpenGameCard}
-                                  onEditGame={openEditGame}
-                                  onContextMenuGame={handleContextMenu}
-                                />
-                              ))}
-                            </div>
-                          )}
-                        </section>
-
-                        {/* Shelf 3: Collections & Activity */}
-                        <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
-                          <section className="xl:col-span-7 space-y-3">
-                            <div className="flex items-center justify-between gap-2">
-                              <h2 className="font-display text-lg font-bold tracking-tight text-[#F2F5F8]">
-                                Collections
-                                <span className="ml-2.5 text-sm font-num font-normal text-[#687382]">
-                                  {formatNumber(customLists.length)}
-                                </span>
-                              </h2>
-                              <div className="flex items-center gap-3">
-                                {customLists.length > 0 && (
-                                  <button
-                                    type="button"
-                                    onClick={() => navigate('lists')}
-                                    className="text-[11px] text-[#9CA3AC] hover:text-[#F0F2F4] cursor-pointer"
-                                  >
-                                    Manage
-                                  </button>
-                                )}
-                                <button
-                                  type="button"
-                                  onClick={openAddList}
-                                  className="inline-flex items-center gap-1 text-[11px] font-medium text-[#78B9FF] hover:underline cursor-pointer"
-                                >
-                                  <Plus className="w-3 h-3" />
-                                  New Shelf
-                                </button>
-                              </div>
-                            </div>
-
-                            {customLists.length === 0 ? (
-                              <div className="bg-[#111419] border border-white/[0.08] rounded-lg px-3.5 py-3 text-xs text-[#6E7681]">
-                                No custom collections yet. Create a shelf or ranked list.
-                              </div>
-                            ) : (
-                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                                {customLists.slice(0, 4).map((lst) => {
-                                  const items = lst.gameIds
-                                    .map((id) => gameMap.get(id))
-                                    .filter((g): g is GameRecord => Boolean(g));
-                                  const doneCount = items.filter(
-                                    (g) => g.status === 'completed'
-                                  ).length;
+                        {/* Band 3: Shelf (8 cols) + Activity Ledger (4 cols) */}
+                        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+                          <section className="lg:col-span-8 space-y-4">
+                            <div className="flex items-center justify-between gap-4 border-b border-[var(--border-subtle)]">
+                              <div className="flex items-center gap-5 -mb-px">
+                                {(
+                                  [
+                                    { id: 'recent', label: 'Recent' },
+                                    { id: 'playing', label: 'Playing' },
+                                    { id: 'favorites', label: 'Favorites' },
+                                  ] as const
+                                ).map((tab) => {
+                                  const active = homeShelfTab === tab.id;
                                   return (
                                     <button
-                                      key={lst.id}
+                                      key={tab.id}
                                       type="button"
-                                      onClick={() => navigate('list', { listId: lst.id })}
-                                      className="bg-[#111419] border border-white/[0.08] hover:border-white/20 rounded-lg p-2.5 text-left flex items-center gap-2.5 card-lift transition-colors cursor-pointer"
+                                      onClick={() => setHomeShelfTab(tab.id)}
+                                      className={`pb-2 text-xs font-medium border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
+                                        active
+                                          ? 'border-[var(--accent)] text-[var(--text-primary)]'
+                                          : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                                      }`}
                                     >
-                                      <div className="flex -space-x-2 shrink-0">
-                                        {items.slice(0, 3).map((g) => (
-                                          <CoverArt
-                                            key={g.id}
-                                            title={g.title}
-                                            src={g.cover}
-                                            className="w-7 h-[40px] rounded border border-[#090B0E]"
-                                            placeholderTextClass="text-[8px]"
-                                          />
-                                        ))}
-                                        {items.length === 0 && (
-                                          <div className="w-7 h-[40px] rounded bg-[#171B22] border border-white/[0.06]" />
-                                        )}
-                                      </div>
-                                      <div className="min-w-0 flex-1">
-                                        <div className="flex items-center justify-between gap-2">
-                                          <span className="text-xs font-medium text-[#F0F2F4] truncate">
-                                            {lst.name}
-                                          </span>
-                                          <span className="text-[11px] font-num text-[#6E7681] shrink-0">
-                                            {formatNumber(items.length)}
-                                          </span>
-                                        </div>
-                                        <div className="text-[10px] text-[#6E7681] truncate">
-                                          {lst.isRanked ? 'Ranked' : 'Shelf'}
-                                          {items.length > 0 && doneCount > 0 && (
-                                            <span className="font-num">
-                                              {' · '}
-                                              {doneCount}/{items.length} done
-                                            </span>
-                                          )}
-                                          {lst.description ? ` · ${lst.description}` : ''}
-                                        </div>
-                                      </div>
+                                      {tab.label}
                                     </button>
                                   );
                                 })}
                               </div>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  homeShelfTab === 'favorites'
+                                    ? navigate('favorites')
+                                    : navigate('library')
+                                }
+                                className="pb-2 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer whitespace-nowrap"
+                              >
+                                All
+                              </button>
+                            </div>
+
+                            {shelfGames.length === 0 ? (
+                              <p className="py-8 text-center text-xs text-[var(--text-muted)]">
+                                None yet.
+                              </p>
+                            ) : (
+                              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3.5">
+                                {shelfGames.map((g) => (
+                                  <GamePosterCard
+                                    key={`home-${homeShelfTab}-${g.id}`}
+                                    game={g}
+                                    hours={gameHoursMap.get(g.id) || 0}
+                                    onOpenGame={handleOpenGameCard}
+                                    onEditGame={openEditGame}
+                                    onContextMenuGame={handleContextMenu}
+                                  />
+                                ))}
+                              </div>
                             )}
                           </section>
 
-                          <section className="xl:col-span-5 space-y-3">
-                            <div className="flex items-center justify-between">
-                              <h2 className="font-display text-lg font-bold tracking-tight text-[#F2F5F8]">
+                          <section className="lg:col-span-4 space-y-3">
+                            <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-2">
+                              <h2 className="font-display text-xs font-semibold text-[var(--text-primary)]">
                                 Activity
                               </h2>
                               <button
                                 type="button"
                                 onClick={() => navigate('history')}
-                                className="text-[11px] text-[#9CA3AC] hover:text-[#F0F2F4] cursor-pointer"
+                                className="text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer whitespace-nowrap"
                               >
-                                History
+                                All
                               </button>
                             </div>
+
                             {sortedExperiences.length === 0 ? (
-                              <div className="bg-[#111419] border border-white/[0.08] rounded-lg px-3.5 py-3 text-xs text-[#6E7681]">
-                                No sessions logged yet.
-                              </div>
+                              <p className="py-6 text-xs text-[var(--text-muted)]">
+                                None yet.
+                              </p>
                             ) : (
-                              <div className="bg-[#111419] border border-white/[0.08] rounded-lg divide-y divide-white/[0.06]">
-                                {sortedExperiences.slice(0, 4).map((exp) => {
+                              <div className="divide-y divide-[var(--border-subtle)]">
+                                {sortedExperiences.slice(0, 6).map((exp) => {
                                   const g = gameMap.get(exp.gameId);
                                   if (!g) return null;
                                   return (
@@ -3263,33 +3572,35 @@ export default function App() {
                                       key={exp.id}
                                       type="button"
                                       onClick={() => navigate('game', { gameId: g.id })}
-                                      className="w-full flex items-center justify-between gap-2.5 px-2.5 py-1.5 hover:bg-[#171B22]/60 text-left transition-colors cursor-pointer"
+                                      className="w-full py-2 flex items-center justify-between gap-3 hover:bg-[var(--bg-surface)]/55 rounded-md px-1.5 -mx-1.5 text-left transition-colors cursor-pointer"
                                     >
-                                      <div className="flex items-center gap-2 min-w-0">
+                                      <div className="flex items-center gap-2.5 min-w-0">
                                         <CoverArt
                                           title={g.title}
                                           src={g.cover}
-                                          className="w-6 h-[34px] rounded shrink-0"
+                                          className="w-7 h-10 card-corner-sm shrink-0"
                                           placeholderTextClass="text-[8px]"
                                         />
                                         <div className="min-w-0">
-                                          <div className="text-xs font-medium text-[#F0F2F4] truncate">
+                                          <div className="text-xs font-medium text-[var(--text-primary)] truncate">
                                             {g.title}
                                           </div>
-                                          <div className="text-[10px] text-[#6E7681] truncate">
-                                            {exp.notes || 'Session logged'}
+                                          <div className="text-[11px] text-[var(--text-muted)] truncate">
+                                            {exp.notes || timeAgo(exp.startedAt || exp.createdAt)}
                                           </div>
                                         </div>
                                       </div>
                                       <div className="text-right shrink-0">
-                                        <div className="text-[11px] font-num text-[#D1D5DB]">
+                                        <div className="text-xs font-num text-[var(--text-primary)]">
                                           {exp.hours != null
                                             ? `${formatNumber(exp.hours, 1)}h`
-                                            : 'Log'}
+                                            : '—'}
                                         </div>
-                                        <div className="text-[10px] text-[#6E7681]">
-                                          {timeAgo(exp.startedAt || exp.createdAt)}
-                                        </div>
+                                        {exp.notes && (
+                                          <div className="text-[11px] text-[var(--text-muted)]">
+                                            {timeAgo(exp.startedAt || exp.createdAt)}
+                                          </div>
+                                        )}
                                       </div>
                                     </button>
                                   );
@@ -3299,43 +3610,177 @@ export default function App() {
                           </section>
                         </div>
 
-                        {/* Shelf 4: Offline Suggested to Add */}
-                        {suggestedNextGames.length > 0 && (
-                          <section className="space-y-3">
-                            <div className="flex items-center justify-between gap-2">
-                              <h2 className="font-display text-lg font-bold tracking-tight text-[#F2F5F8]">
-                                Suggested to Add
-                                <span className="ml-2 font-num font-normal text-[#6E7681]">
-                                  {formatNumber(allSuggestions.length)} offline
+                        {/* Band 4: Merged Collections */}
+                        <section
+                          id="home-collections"
+                          className="border-t border-[var(--border-subtle)] pt-6 space-y-4"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-3">
+                            <div className="flex flex-wrap items-center gap-4">
+                              <div className="flex items-baseline gap-2">
+                                <h2 className="font-display text-base font-bold tracking-tight text-[var(--text-primary)]">
+                                  Collections
+                                </h2>
+                                <span className="text-xs font-num text-[var(--text-muted)]">
+                                  {formatNumber(customLists.length)}
                                 </span>
+                              </div>
+
+                              {customLists.length > 0 && (
+                                <div className="flex items-center gap-1">
+                                  {(
+                                    [
+                                      { id: 'all', label: 'All' },
+                                      { id: 'ranked', label: 'Ranked' },
+                                      { id: 'shelf', label: 'Shelves' },
+                                    ] as const
+                                  ).map((f) => (
+                                    <button
+                                      key={f.id}
+                                      type="button"
+                                      onClick={() => setHomeCollectionFilter(f.id)}
+                                      className={`px-2 py-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                                        homeCollectionFilter === f.id
+                                          ? 'bg-[var(--bg-surface)] text-[var(--text-primary)]'
+                                          : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                                      }`}
+                                    >
+                                      {f.label}
+                                    </button>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={openAddList}
+                              className="h-8 inline-flex items-center gap-1.5 px-3.5 rounded-lg text-xs font-semibold btn-primary cursor-pointer whitespace-nowrap"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                              New
+                            </button>
+                          </div>
+
+                          {customLists.length === 0 ? (
+                            <div className="py-6 flex items-center justify-between gap-4 border border-dashed border-[var(--border-subtle)] rounded-xl px-4">
+                              <span className="text-xs text-[var(--text-muted)]">
+                                No collections yet.
+                              </span>
+                              <button
+                                type="button"
+                                onClick={openAddList}
+                                className="text-xs font-medium text-[var(--accent)] hover:underline cursor-pointer whitespace-nowrap"
+                              >
+                                + Create
+                              </button>
+                            </div>
+                          ) : filteredCollections.length === 0 ? (
+                            <p className="py-4 text-xs text-[var(--text-muted)]">
+                              None match.
+                            </p>
+                          ) : (
+                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                              {filteredCollections.map((lst) => {
+                                const listGames = lst.gameIds
+                                  .map((id) => gameMap.get(id))
+                                  .filter((g): g is GameRecord => Boolean(g));
+                                const doneCount = listGames.filter(
+                                  (g) => g.status === 'completed'
+                                ).length;
+                                return (
+                                  <div
+                                    key={lst.id}
+                                    role="button"
+                                    tabIndex={0}
+                                    onClick={() => navigate('list', { listId: lst.id })}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter' || e.key === ' ') {
+                                        e.preventDefault();
+                                        navigate('list', { listId: lst.id });
+                                      }
+                                    }}
+                                    className="group rounded-xl bg-[var(--bg-surface)]/80 hover:bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] p-3.5 flex flex-col justify-between gap-3 transition-colors cursor-pointer"
+                                  >
+                                    <div className="space-y-1">
+                                      <div className="flex items-start justify-between gap-2">
+                                        <h3 className="text-sm font-semibold text-[var(--text-primary)] truncate group-hover:text-[var(--accent)] transition-colors">
+                                          {lst.name}
+                                        </h3>
+                                        <button
+                                          type="button"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            openEditList(lst);
+                                          }}
+                                          aria-label={`Edit ${lst.name}`}
+                                          className="p-1 -m-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity cursor-pointer shrink-0"
+                                        >
+                                          <Edit3 className="w-3.5 h-3.5" />
+                                        </button>
+                                      </div>
+                                      <div className="text-[11px] text-[var(--text-muted)] font-num">
+                                        {lst.isRanked ? 'Ranked' : 'Shelf'} ·{' '}
+                                        {formatNumber(listGames.length)}
+                                        {listGames.length > 0 && doneCount > 0
+                                          ? ` · ${doneCount}/${listGames.length}`
+                                          : ''}
+                                      </div>
+                                    </div>
+
+                                    {listGames.length > 0 && (
+                                      <div className="flex items-center -space-x-2">
+                                        {listGames.slice(0, 5).map((g) => (
+                                          <CoverArt
+                                            key={g.id}
+                                            title={g.title}
+                                            src={g.cover}
+                                            className="w-8 h-12 card-corner-sm border border-[var(--bg-base)]"
+                                            placeholderTextClass="text-[8px]"
+                                          />
+                                        ))}
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </section>
+
+                        {/* Band 5: Quiet Discover Strip */}
+                        {suggestedNextGames.length > 0 && (
+                          <section className="border-t border-[var(--border-subtle)] pt-6 space-y-3">
+                            <div className="flex items-center justify-between gap-2">
+                              <h2 className="font-display text-xs font-semibold text-[var(--text-primary)]">
+                                Discover
                               </h2>
                               <button
                                 type="button"
                                 onClick={() => navigate('suggestions')}
-                                className="text-[11px] text-[#9CA3AC] hover:text-[#F0F2F4] cursor-pointer"
+                                className="text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer whitespace-nowrap"
                               >
-                                Browse all
+                                All
                               </button>
                             </div>
-                            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-x-6">
                               {suggestedNextGames.map((entry) => (
                                 <div
                                   key={`dash-sug-${entry.title}-${entry.releaseYear}`}
-                                  className="bg-[#111419] border border-white/[0.08] hover:border-white/20 rounded-lg px-2.5 py-2 flex items-center justify-between gap-2 transition-colors"
+                                  className="py-2 flex items-center justify-between gap-3 border-b border-[var(--border-subtle)]"
                                 >
-                                  <div className="min-w-0">
-                                    <div className="text-xs font-medium text-[#F0F2F4] truncate">
+                                  <div className="min-w-0 flex items-baseline gap-2">
+                                    <span className="text-xs font-medium text-[var(--text-primary)] truncate">
                                       {entry.title}
-                                    </div>
-                                    <div className="text-[10px] text-[#6E7681] truncate">
-                                      {entry.developer} ·{' '}
-                                      <span className="font-num">{entry.releaseYear}</span>
-                                    </div>
+                                    </span>
+                                    <span className="text-[11px] font-num text-[var(--text-muted)] shrink-0">
+                                      {entry.releaseYear}
+                                    </span>
                                   </div>
                                   <button
                                     type="button"
                                     onClick={() => openAddFromSuggestion(entry)}
-                                    className="shrink-0 text-[11px] font-medium text-[#78B9FF] hover:underline cursor-pointer"
+                                    className="shrink-0 text-xs font-medium text-[var(--accent)] hover:underline cursor-pointer whitespace-nowrap"
                                   >
                                     + Add
                                   </button>
@@ -3344,170 +3789,173 @@ export default function App() {
                             </div>
                           </section>
                         )}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
+                      </>
+                    )}
+                  </div>
+                );
+              })()}
 
               {/* LIBRARY */}
               {route === 'library' && (
                 <div className="animate-fade-up space-y-3.5 pb-12 max-w-[1320px] mx-auto">
-                  <div className="space-y-3">
-                    {/* Row 1: Full-width Status Tabs + right-aligned filtered count */}
-                    <div className="flex items-end justify-between gap-4 border-b border-white/[0.08]">
-                      <div
-                        role="tablist"
-                        aria-label="Library status filter"
-                        className="flex items-center gap-5 overflow-x-auto"
-                      >
-                        {(
-                          [
-                            { id: 'all', label: 'All' },
-                            ...STATUS_ORDER.map((s) => ({
-                              id: s,
-                              label: STATUS_META[s].label,
-                            })),
-                          ] as { id: GameStatus | 'all'; label: string }[]
-                        ).map((tab) => {
-                          const active = statusFilter === tab.id;
-                          return (
-                            <button
-                              key={tab.id}
-                              type="button"
-                              role="tab"
-                              aria-selected={active}
-                              onClick={() => setStatusFilter(tab.id)}
-                              className={`relative pb-2.5 text-xs font-medium whitespace-nowrap flex items-center gap-1.5 transition-colors cursor-pointer ${
-                                active
-                                  ? 'text-[#F2F5F8]'
-                                  : 'text-[#6C7480] hover:text-[#9EA6B2]'
-                              }`}
-                            >
-                              <span>{tab.label}</span>
-                              <span className="text-[11px] font-num text-[#6C7480]">
-                                {formatNumber(statusCounts[tab.id])}
-                              </span>
-                              {active && (
-                                <span className="absolute left-0 right-0 bottom-0 h-[1.5px] bg-[#3B93FF]" />
-                              )}
-                            </button>
-                          );
-                        })}
-                      </div>
+                  {/* Single compact icon-first toolbar row */}
+                  <div className="flex flex-wrap lg:flex-nowrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-2">
+                    <div
+                      role="tablist"
+                      aria-label="Library status filter"
+                      className="flex items-center gap-3.5 sm:gap-4 overflow-x-auto min-w-0"
+                    >
+                      {(
+                        [
+                          { id: 'all', label: 'All' },
+                          ...STATUS_ORDER.map((s) => ({
+                            id: s,
+                            label: STATUS_META[s].label,
+                          })),
+                        ] as { id: GameStatus | 'all'; label: string }[]
+                      ).map((tab) => {
+                        const active = statusFilter === tab.id;
+                        return (
+                          <button
+                            key={tab.id}
+                            type="button"
+                            role="tab"
+                            aria-selected={active}
+                            onClick={() => setStatusFilter(tab.id)}
+                            className={`relative py-1 text-xs font-medium whitespace-nowrap flex items-center gap-1 transition-colors cursor-pointer ${
+                              active
+                                ? 'text-[var(--text-primary)]'
+                                : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
+                            }`}
+                          >
+                            <span>{tab.label}</span>
+                            <span className="text-[11px] font-num text-[var(--text-muted)]">
+                              {formatNumber(statusCounts[tab.id])}
+                            </span>
+                            {active && (
+                              <span className="absolute left-0 right-0 -bottom-[9px] h-[1.5px] bg-[var(--accent)]" />
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
                       {(activeFilterCount > 0 ||
                         searchQuery.trim() !== '' ||
                         statusFilter !== 'all') &&
                         games.length > 0 && (
-                          <span className="hidden sm:inline-block pb-2.5 text-[11px] font-num text-[#6C7480] whitespace-nowrap shrink-0">
-                            {formatNumber(libraryGames.length)} of {formatNumber(games.length)}
+                          <span className="hidden xl:inline-block pr-1 text-[11px] font-num text-[var(--text-muted)] whitespace-nowrap">
+                            {formatNumber(libraryGames.length)}/{formatNumber(games.length)}
                           </span>
                         )}
-                    </div>
 
-                    {/* Row 2: Slim Utility Bar — Filters & Sort left, Select & View toggle right */}
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <button
-                          type="button"
-                          aria-pressed={showFilters}
-                          onClick={() => setShowFilters((p) => !p)}
-                          className={`h-8 inline-flex items-center gap-1.5 px-3 rounded-lg border text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                            showFilters || activeFilterCount > 0
-                              ? 'bg-[#171B22] border-[#3B93FF]/45 text-[#F2F5F8]'
-                              : 'bg-[#111419] border-white/[0.08] text-[#9EA6B2] hover:text-[#F2F5F8] hover:border-white/[0.16]'
-                          }`}
-                        >
-                          <SlidersHorizontal className="w-3.5 h-3.5" />
-                          <span>
-                            Filters{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
-                          </span>
-                        </button>
+                      <button
+                        type="button"
+                        aria-pressed={showFilters}
+                        aria-label="Filters"
+                        title="Filters"
+                        onClick={() => setShowFilters((p) => !p)}
+                        className={`h-7 inline-flex items-center justify-center gap-1 px-2 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                          showFilters || activeFilterCount > 0
+                            ? 'bg-[var(--bg-elevated)] border-[var(--accent)]/50 text-[var(--accent)]'
+                            : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)]'
+                        }`}
+                      >
+                        <SlidersHorizontal className="w-3.5 h-3.5" />
+                        {activeFilterCount > 0 && (
+                          <span className="font-num leading-none">{activeFilterCount}</span>
+                        )}
+                      </button>
 
+                      <div
+                        title="Sort library"
+                        className="relative h-7 inline-flex items-center"
+                      >
+                        <ArrowUpDown className="w-3.5 h-3.5 text-[var(--text-muted)] pointer-events-none absolute left-2" />
                         <select
                           aria-label="Sort library"
                           value={sortBy}
                           onChange={(e) => setSortBy(e.target.value as SortOption)}
-                          className="h-8 bg-[#111419] border border-white/[0.08] rounded-lg px-2.5 text-xs text-[#D8DEE6] focus:outline-none focus:border-[#3B93FF] cursor-pointer"
+                          className="h-7 bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] rounded-lg pl-7 pr-2 text-[11px] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)] cursor-pointer max-w-[132px]"
                         >
-                          <option value="updated-desc">Recently updated</option>
-                          <option value="updated-asc">Oldest updated</option>
-                          <option value="added-desc">Recently added</option>
-                          <option value="title-asc">Title A–Z</option>
-                          <option value="title-desc">Title Z–A</option>
-                          <option value="year-desc">Release year (newest)</option>
-                          <option value="year-asc">Release year (oldest)</option>
-                          <option value="score-desc">Highest score</option>
-                          <option value="score-asc">Lowest score</option>
-                          <option value="hours-desc">Most hours</option>
-                          <option value="price-desc">Highest price</option>
+                          <option value="updated-desc">Updated</option>
+                          <option value="updated-asc">Oldest</option>
+                          <option value="added-desc">Added</option>
+                          <option value="title-asc">A–Z</option>
+                          <option value="title-desc">Z–A</option>
+                          <option value="year-desc">Year ↓</option>
+                          <option value="year-asc">Year ↑</option>
+                          <option value="score-desc">Score ↓</option>
+                          <option value="score-asc">Score ↑</option>
+                          <option value="hours-desc">Hours</option>
+                          <option value="price-desc">Price</option>
                           {plugins.timeEstimates && (
-                            <option value="estimate-asc">Shortest estimate</option>
+                            <option value="estimate-asc">Estimate</option>
                           )}
                         </select>
                       </div>
 
-                      <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        aria-pressed={selectMode}
+                        aria-label={selectMode ? 'Done selecting' : 'Select games'}
+                        title={selectMode ? 'Done selecting' : 'Select games'}
+                        onClick={() => {
+                          setSelectMode((p) => !p);
+                          setSelectedIds([]);
+                        }}
+                        className={`h-7 w-7 inline-flex items-center justify-center rounded-lg border transition-colors cursor-pointer ${
+                          selectMode
+                            ? 'bg-[var(--bg-elevated)] border-[var(--accent)]/50 text-[var(--accent)]'
+                            : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)]'
+                        }`}
+                      >
+                        <CheckSquare className="w-3.5 h-3.5" />
+                      </button>
+
+                      <div className="h-7 flex items-center bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg p-0.5">
                         <button
                           type="button"
-                          aria-pressed={selectMode}
-                          onClick={() => {
-                            setSelectMode((p) => !p);
-                            setSelectedIds([]);
-                          }}
-                          className={`h-8 inline-flex items-center gap-1.5 px-3 rounded-lg border text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                            selectMode
-                              ? 'bg-[#171B22] border-[#3B93FF]/45 text-[#F2F5F8]'
-                              : 'bg-[#111419] border-white/[0.08] text-[#9EA6B2] hover:text-[#F2F5F8] hover:border-white/[0.16]'
+                          onClick={() => setLibraryView('grid')}
+                          title="Grid view"
+                          aria-label="Grid view"
+                          aria-pressed={libraryView === 'grid'}
+                          className={`h-full w-6 inline-flex items-center justify-center rounded-md cursor-pointer transition-colors ${
+                            libraryView === 'grid'
+                              ? 'bg-[var(--bg-hover)] text-[var(--text-primary)]'
+                              : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                           }`}
                         >
-                          <CheckSquare className="w-3.5 h-3.5" />
-                          <span>{selectMode ? 'Done' : 'Select'}</span>
+                          <LayoutGrid className="w-3.5 h-3.5" />
                         </button>
-
-                        <div className="h-8 flex items-center bg-[#111419] border border-white/[0.08] rounded-lg p-0.5">
-                          <button
-                            type="button"
-                            onClick={() => setLibraryView('grid')}
-                            title="Grid view"
-                            aria-label="Grid view"
-                            aria-pressed={libraryView === 'grid'}
-                            className={`h-full w-7 inline-flex items-center justify-center rounded-md cursor-pointer transition-colors ${
-                              libraryView === 'grid'
-                                ? 'bg-[#1F252F] text-[#F2F5F8]'
-                                : 'text-[#6C7480] hover:text-[#F2F5F8]'
-                            }`}
-                          >
-                            <LayoutGrid className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setLibraryView('list')}
-                            title="List view"
-                            aria-label="List view"
-                            aria-pressed={libraryView === 'list'}
-                            className={`h-full w-7 inline-flex items-center justify-center rounded-md cursor-pointer transition-colors ${
-                              libraryView === 'list'
-                                ? 'bg-[#1F252F] text-[#F2F5F8]'
-                                : 'text-[#6C7480] hover:text-[#F2F5F8]'
-                            }`}
-                          >
-                            <List className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setLibraryView('list')}
+                          title="List view"
+                          aria-label="List view"
+                          aria-pressed={libraryView === 'list'}
+                          className={`h-full w-6 inline-flex items-center justify-center rounded-md cursor-pointer transition-colors ${
+                            libraryView === 'list'
+                              ? 'bg-[var(--bg-hover)] text-[var(--text-primary)]'
+                              : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                          }`}
+                        >
+                          <List className="w-3.5 h-3.5" />
+                        </button>
                       </div>
                     </div>
                   </div>
 
                   {/* Multi-Facet Filter Bar */}
                   {showFilters && (
-                    <div className="flex flex-wrap items-center gap-2.5 p-2.5 rounded-lg bg-[#111419] border border-white/[0.08] animate-fade-up">
-                      <label className="flex items-center gap-1.5 text-xs text-[#9CA3AC]">
+                    <div className="flex flex-wrap items-center gap-2.5 p-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] animate-fade-up">
+                      <label className="flex items-center gap-1.5 text-xs text-[var(--text-secondary)]">
                         <span>Platform</span>
                         <select
                           value={platformFilter}
                           onChange={(e) => setPlatformFilter(e.target.value)}
-                          className="bg-[#090B0E] border border-white/[0.08] rounded-md px-2 py-1 text-xs text-[#F0F2F4] focus:outline-none focus:border-[#3B93FF]"
+                          className="bg-[var(--bg-elevated)] border border-[var(--border-subtle)] rounded-md px-2 py-1 text-xs text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
                         >
                           <option value="all">All</option>
                           {availablePlatforms.map((p) => (
@@ -3518,14 +3966,14 @@ export default function App() {
                         </select>
                       </label>
 
-                      <label className="flex items-center gap-1.5 text-xs text-[#9CA3AC]">
+                      <label className="flex items-center gap-1.5 text-xs text-[var(--text-secondary)]">
                         <span>Format</span>
                         <select
                           value={formatFilter}
                           onChange={(e) =>
                             setFormatFilter(e.target.value as OwnershipFormat | 'all')
                           }
-                          className="bg-[#090B0E] border border-white/[0.08] rounded-md px-2 py-1 text-xs text-[#F0F2F4] focus:outline-none focus:border-[#3B93FF]"
+                          className="bg-[var(--bg-elevated)] border border-[var(--border-subtle)] rounded-md px-2 py-1 text-xs text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
                         >
                           <option value="all">All</option>
                           {OWNERSHIP_FORMATS.filter(Boolean).map((f) => (
@@ -3536,12 +3984,12 @@ export default function App() {
                         </select>
                       </label>
 
-                      <label className="flex items-center gap-1.5 text-xs text-[#9CA3AC]">
+                      <label className="flex items-center gap-1.5 text-xs text-[var(--text-secondary)]">
                         <span>Genre / Tag</span>
                         <select
                           value={tagFilter}
                           onChange={(e) => setTagFilter(e.target.value)}
-                          className="bg-[#090B0E] border border-white/[0.08] rounded-md px-2 py-1 text-xs text-[#F0F2F4] focus:outline-none focus:border-[#3B93FF]"
+                          className="bg-[var(--bg-elevated)] border border-[var(--border-subtle)] rounded-md px-2 py-1 text-xs text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
                         >
                           <option value="all">All</option>
                           {availableTags.map((t) => (
@@ -3552,7 +4000,7 @@ export default function App() {
                         </select>
                       </label>
 
-                      <label className="flex items-center gap-1.5 text-xs text-[#9CA3AC]">
+                      <label className="flex items-center gap-1.5 text-xs text-[var(--text-secondary)]">
                         <span>Archive Check</span>
                         <select
                           value={archiveCheckFilter}
@@ -3570,7 +4018,7 @@ export default function App() {
                                 | 'physical'
                             )
                           }
-                          className="bg-[#090B0E] border border-white/[0.08] rounded-md px-2 py-1 text-xs text-[#F0F2F4] focus:outline-none focus:border-[#3B93FF]"
+                          className="bg-[var(--bg-elevated)] border border-[var(--border-subtle)] rounded-md px-2 py-1 text-xs text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
                         >
                           <option value="all">All</option>
                           <option value="verified">Backup Verified</option>
@@ -3593,7 +4041,7 @@ export default function App() {
                             setTagFilter('all');
                             setArchiveCheckFilter('all');
                           }}
-                          className="text-xs text-[#78B9FF] hover:underline ml-auto cursor-pointer whitespace-nowrap"
+                          className="text-xs text-[var(--accent)] hover:underline ml-auto cursor-pointer whitespace-nowrap"
                         >
                           Reset filters
                         </button>
@@ -3834,17 +4282,19 @@ export default function App() {
 
                   {/* Bulk Edit Action Bar */}
                   {selectMode && selectedIds.length > 0 && (
-                    <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-40 flex flex-wrap items-center gap-2 px-4 py-2.5 rounded-lg bg-[#171B22] border border-white/[0.14] shadow-2xl text-xs animate-fade-up">
-                      <span className="font-num font-semibold text-[#F0F2F4] mr-1">
+                    <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-40 flex flex-wrap items-center gap-2 px-3.5 py-2.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-strong)] shadow-2xl text-xs animate-fade-up max-w-[calc(100vw-2rem)]">
+                      <span className="font-num font-semibold text-[var(--text-primary)] mr-1 whitespace-nowrap">
                         {selectedIds.length} selected
                       </span>
                       <select
                         defaultValue=""
+                        aria-label="Set status for selected games"
                         onChange={(e) => {
                           const v = e.target.value as GameStatus;
+                          e.currentTarget.value = '';
                           if (v) void handleBulkStatus(v);
                         }}
-                        className="bg-[#090B0E] border border-white/[0.1] rounded px-2 py-1 text-xs text-[#F0F2F4]"
+                        className="bg-[var(--bg-elevated)] border border-[var(--border-subtle)] rounded-md px-2 py-1 text-xs text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)] cursor-pointer"
                       >
                         <option value="" disabled>
                           Set status...
@@ -3855,41 +4305,50 @@ export default function App() {
                           </option>
                         ))}
                       </select>
-                      {ips.length > 0 && (
-                        <select
-                          defaultValue=""
-                          onChange={(e) => {
-                            const v = e.target.value;
-                            if (!v) return;
-                            void handleBulkAssignFranchise(v === '__clear__' ? null : v);
-                          }}
-                          className="bg-[#090B0E] border border-white/[0.1] rounded px-2 py-1 text-xs text-[#F0F2F4]"
-                        >
-                          <option value="" disabled>
-                            Franchise...
-                          </option>
-                          {ips
-                            .slice()
-                            .sort((a, b) => a.name.localeCompare(b.name, 'en'))
-                            .map((ip) => (
-                              <option key={ip.id} value={ip.id}>
-                                {ip.name}
-                              </option>
-                            ))}
-                          <option value="__clear__">Remove franchise</option>
-                        </select>
-                      )}
+                      <select
+                        defaultValue=""
+                        aria-label="Move selected games to franchise"
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          e.currentTarget.value = '';
+                          if (!v) return;
+                          if (v === '__new__') {
+                            openAddIp();
+                            return;
+                          }
+                          void handleBulkAssignFranchise(v === '__clear__' ? null : v);
+                        }}
+                        className="bg-[var(--bg-elevated)] border border-[var(--border-subtle)] rounded-md px-2 py-1 text-xs text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)] cursor-pointer"
+                      >
+                        <option value="" disabled>
+                          Move to franchise...
+                        </option>
+                        {ips
+                          .slice()
+                          .sort((a, b) => a.name.localeCompare(b.name, 'en'))
+                          .map((ip) => (
+                            <option key={ip.id} value={ip.id}>
+                              {ip.name}
+                            </option>
+                          ))}
+                        <option value="__new__">+ New franchise...</option>
+                        {ips.length > 0 && (
+                          <option value="__clear__">Remove from franchise</option>
+                        )}
+                      </select>
                       {customLists.length > 0 && (
                         <select
                           defaultValue=""
+                          aria-label="Add selected games to collection"
                           onChange={(e) => {
                             const v = e.target.value;
+                            e.currentTarget.value = '';
                             if (v) void handleBulkAddToList(v);
                           }}
-                          className="bg-[#090B0E] border border-white/[0.1] rounded px-2 py-1 text-xs text-[#F0F2F4]"
+                          className="bg-[var(--bg-elevated)] border border-[var(--border-subtle)] rounded-md px-2 py-1 text-xs text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)] cursor-pointer"
                         >
                           <option value="" disabled>
-                            Add to list...
+                            Add to collection...
                           </option>
                           {customLists.map((lst) => (
                             <option key={lst.id} value={lst.id}>
@@ -3901,23 +4360,35 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => void handleBulkFavorite(true)}
-                        className="px-2.5 py-1 rounded bg-[#090B0E] hover:bg-[#1F252F] text-[#E3B864] cursor-pointer"
+                        className="px-2.5 py-1 rounded-md bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[#E3B864] cursor-pointer whitespace-nowrap"
                       >
                         Favorite
                       </button>
                       <button
                         type="button"
                         onClick={() => void handleBulkFavorite(false)}
-                        className="px-2.5 py-1 rounded bg-[#090B0E] hover:bg-[#1F252F] text-[#9CA3AC] cursor-pointer"
+                        className="px-2.5 py-1 rounded-md bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer whitespace-nowrap"
                       >
                         Unstar
                       </button>
                       <button
                         type="button"
                         onClick={handleBulkDelete}
-                        className="px-2.5 py-1 rounded bg-[#D96B6B]/15 hover:bg-[#D96B6B]/25 text-[#E89B9B] cursor-pointer"
+                        className="px-2.5 py-1 rounded-md bg-[#D96B6B]/15 hover:bg-[#D96B6B]/25 text-[#D96B6B] cursor-pointer whitespace-nowrap"
                       >
                         Delete
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Cancel selection"
+                        title="Cancel selection"
+                        onClick={() => {
+                          setSelectedIds([]);
+                          setSelectMode(false);
+                        }}
+                        className="p-1 rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
                       </button>
                     </div>
                   )}
@@ -3926,23 +4397,24 @@ export default function App() {
 
               {/* FAVORITES */}
               {route === 'favorites' && (
-                <div className="animate-fade-up space-y-4 pb-10 max-w-[1320px] mx-auto">
-                  <div className="flex items-baseline gap-2.5">
-                    <h1 className="text-lg sm:text-xl font-bold text-[#F2F5F8]">Favorites</h1>
-                    <span className="text-xs text-[#6C7480] font-num">
-                      {formatNumber(favoriteGames.length)}{' '}
-                      {favoriteGames.length === 1 ? 'title' : 'titles'}
-                    </span>
-                  </div>
+                <div className="animate-fade-up space-y-3.5 pb-10 max-w-[1320px] mx-auto">
+                  {favoriteGames.length > 0 && (
+                    <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-2">
+                      <span className="text-xs text-[var(--text-muted)] font-num">
+                        {formatNumber(favoriteGames.length)}{' '}
+                        {favoriteGames.length === 1 ? 'title' : 'titles'}
+                      </span>
+                    </div>
+                  )}
                   {favoriteGames.length === 0 ? (
-                    <div className="bg-[#111419] border border-white/[0.08] rounded-lg py-10 text-center space-y-3">
-                      <p className="text-xs text-[#9CA3AC]">
+                    <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg py-10 text-center space-y-3">
+                      <p className="text-xs text-[var(--text-secondary)]">
                         No favorite games yet. Star a title from its details page or right-click menu.
                       </p>
                       <button
                         type="button"
                         onClick={() => navigate('library')}
-                        className="px-3 py-1.5 rounded-md text-xs font-medium bg-[#171B22] hover:bg-[#1F252F] text-[#F0F2F4] border border-white/[0.08] cursor-pointer"
+                        className="px-3 py-1.5 rounded-md text-xs font-medium bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] border border-[var(--border-subtle)] cursor-pointer"
                       >
                         Browse Library
                       </button>
@@ -3969,7 +4441,7 @@ export default function App() {
                 </div>
               )}
 
-              {/* FRANCHISES GRID */}
+              {/* FRANCHISES GRID — 2:3 game-matched poster covers, fully theme-aware */}
               {route === 'ips' && (() => {
                 const enriched = ips
                   .map((ip) => {
@@ -3997,14 +4469,6 @@ export default function App() {
                           : `${years[0]}–${years[years.length - 1]}`;
                     return { ip, linked, completed, hours, avg, yearSpan };
                   })
-                  .filter((item) => {
-                    const q = ipSearch.trim().toLowerCase();
-                    if (!q) return true;
-                    return (
-                      item.ip.name.toLowerCase().includes(q) ||
-                      (item.ip.description || '').toLowerCase().includes(q)
-                    );
-                  })
                   .sort((a, b) => {
                     if (ipSort === 'name') return a.ip.name.localeCompare(b.ip.name, 'en');
                     if (ipSort === 'hours') return b.hours - a.hours;
@@ -4012,172 +4476,128 @@ export default function App() {
                     return b.linked.length - a.linked.length || a.ip.name.localeCompare(b.ip.name, 'en');
                   });
 
-                return (
-                  <div className="animate-fade-up space-y-4 pb-10 max-w-[1200px] mx-auto">
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div className="flex items-baseline gap-2.5">
-                        <h1 className="text-lg sm:text-xl font-bold text-[#F2F5F8]">Franchises</h1>
-                        <span className="text-xs text-[#6C7480] font-num">
-                          {formatNumber(ips.length)}
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={openAddIp}
-                        className="h-8 inline-flex items-center gap-1.5 px-3 rounded-lg text-xs font-semibold btn-primary cursor-pointer"
-                      >
-                        <FolderPlus className="w-3.5 h-3.5" />
-                        New Franchise
-                      </button>
-                    </div>
+                const totalLinkedTitles = enriched.reduce((s, e) => s + e.linked.length, 0);
+                const totalIpHours = enriched.reduce((s, e) => s + e.hours, 0);
 
+                return (
+                  <div className="animate-fade-up space-y-3.5 pb-10 max-w-[1320px] mx-auto">
                     {ips.length > 0 && (
-                      <div className="flex flex-wrap items-center gap-2">
-                        <input
-                          type="text"
-                          value={ipSearch}
-                          onChange={(e) => setIpSearch(e.target.value)}
-                          placeholder="Filter franchises..."
-                          className="h-8 bg-[#111419] border border-white/[0.08] rounded-lg px-3 text-xs text-[#F2F5F8] placeholder-[#6C7480] focus:outline-none focus:border-[#3B93FF] w-full sm:w-[220px]"
-                        />
-                        <select
-                          aria-label="Sort franchises"
-                          value={ipSort}
-                          onChange={(e) =>
-                            setIpSort(e.target.value as 'count' | 'name' | 'hours' | 'score')
-                          }
-                          className="h-8 bg-[#111419] border border-white/[0.08] rounded-lg px-2.5 text-xs text-[#D8DEE6] focus:outline-none focus:border-[#3B93FF] cursor-pointer"
-                        >
-                          <option value="count">Most titles</option>
-                          <option value="name">Alphabetical</option>
-                          <option value="hours">Most hours</option>
-                          <option value="score">Highest avg score</option>
-                        </select>
+                      <div className="flex items-center justify-between gap-3 border-b border-[var(--border-subtle)] pb-2">
+                        <div className="flex items-center gap-2 text-xs text-[var(--text-muted)] font-num min-w-0">
+                          <span>{formatNumber(ips.length)}</span>
+                          <span aria-hidden="true">·</span>
+                          <span>
+                            {formatNumber(totalLinkedTitles)}{' '}
+                            {totalLinkedTitles === 1 ? 'game' : 'games'}
+                          </span>
+                          {totalIpHours > 0 && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span>{formatNumber(totalIpHours, 0)}h</span>
+                            </>
+                          )}
+                        </div>
+                        <div title="Sort" className="relative h-7 inline-flex items-center shrink-0">
+                          <ArrowUpDown className="w-3.5 h-3.5 text-[var(--text-muted)] pointer-events-none absolute left-2" />
+                          <select
+                            aria-label="Sort"
+                            value={ipSort}
+                            onChange={(e) =>
+                              setIpSort(e.target.value as 'count' | 'name' | 'hours' | 'score')
+                            }
+                            className="h-7 bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] rounded-lg pl-7 pr-2 text-[11px] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)] cursor-pointer"
+                          >
+                            <option value="count">Most titles</option>
+                            <option value="name">A–Z</option>
+                            <option value="hours">Hours</option>
+                            <option value="score">Score</option>
+                          </select>
+                        </div>
                       </div>
                     )}
 
                     {ips.length === 0 ? (
-                      <div className="bg-[#111419] border border-white/[0.08] rounded-lg py-10 text-center space-y-3">
-                        <p className="text-xs text-[#9CA3AC]">No franchises yet.</p>
-                        <button
-                          type="button"
-                          onClick={openAddIp}
-                          className="px-3.5 py-1.5 rounded-md text-xs font-semibold btn-primary cursor-pointer"
-                        >
-                          Create First Franchise
-                        </button>
-                      </div>
-                    ) : enriched.length === 0 ? (
-                      <div className="bg-[#111419] border border-white/[0.08] rounded-lg py-10 text-center space-y-2.5">
-                        <p className="text-xs text-[#6E7681]">No franchises match your filter.</p>
-                        <button
-                          type="button"
-                          onClick={() => setIpSearch('')}
-                          className="px-3 py-1 rounded text-xs bg-[#171B22] hover:bg-[#1F252F] text-[#F0F2F4] cursor-pointer"
-                        >
-                          Clear filter
-                        </button>
+                      <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl py-10 text-center">
+                        <p className="text-xs text-[var(--text-secondary)]">No franchises yet.</p>
                       </div>
                     ) : (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                        {enriched.map(({ ip, linked, completed, hours, avg, yearSpan }) => {
+                      <div
+                        className="grid gap-3"
+                        style={{
+                          gridTemplateColumns: `repeat(auto-fill, minmax(${LIBRARY_SIZE_PX[librarySize]}px, 1fr))`,
+                        }}
+                      >
+                        {enriched.map(({ ip, linked, completed, avg, yearSpan }) => {
                           const pct =
                             linked.length > 0
                               ? Math.round((completed / linked.length) * 100)
                               : 0;
+                          const fallbackCover = linked.find((g) => g.cover)?.cover || '';
+                          const coverSrc = ip.cover || fallbackCover || ip.background;
                           return (
-                            <button
+                            <div
                               key={ip.id}
-                              type="button"
-                              onClick={() => {
-                                setAddToIpGameId('');
-                                navigate('ip', { ipId: ip.id });
+                              role="button"
+                              tabIndex={0}
+                              onClick={() => navigate('ip', { ipId: ip.id })}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault();
+                                  navigate('ip', { ipId: ip.id });
+                                }
                               }}
-                              className="group bg-[#111419] border border-white/[0.08] hover:border-white/20 rounded-lg overflow-hidden text-left card-lift transition-colors flex flex-col cursor-pointer"
+                              className="group cursor-pointer select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] card-corner"
                             >
-                              <div className="relative h-[108px] bg-[#171B22] overflow-hidden">
-                                {(ip.background || ip.cover) && (
-                                  <img
-                                    src={ip.background || ip.cover}
-                                    alt={ip.name}
-                                    loading="lazy"
-                                    decoding="async"
-                                    referrerPolicy="no-referrer"
-                                    className="w-full h-full object-cover opacity-55 group-hover:scale-[1.03] transition-transform duration-200"
-                                  />
-                                )}
-                                <div className="absolute inset-0 bg-gradient-to-t from-[#111419] via-[#111419]/35 to-transparent" />
-                              </div>
-                              <div className="p-3.5 flex-1 flex flex-col justify-between gap-3">
-                                <div className="space-y-1">
-                                  <div className="flex items-baseline justify-between gap-2">
-                                    <h3 className="text-sm font-semibold text-[#F0F2F4] truncate">
-                                      {ip.name}
-                                      {yearSpan && (
-                                        <span className="ml-2 text-[11px] font-normal font-num text-[#6E7681]">
-                                          {yearSpan}
-                                        </span>
-                                      )}
-                                    </h3>
-                                    {avg != null && (
-                                      <span className="text-[11px] font-num text-[#D1D5DB] shrink-0">
-                                        {formatNumber(avg, 1)}
-                                      </span>
-                                    )}
+                              <div className="relative aspect-[2/3] w-full card-corner overflow-hidden bg-[var(--bg-surface)] border border-[var(--border-subtle)] group-hover:border-[var(--border-strong)] card-lift">
+                                <CoverArt
+                                  title={ip.name}
+                                  src={coverSrc}
+                                  className="poster-img w-full h-full"
+                                />
+                                <div className="poster-scrim absolute inset-0">
+                                  <div className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-200">
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        openEditIp(ip);
+                                      }}
+                                      aria-label={`Edit ${ip.name}`}
+                                      className="scrim-btn p-1.5 rounded-lg backdrop-blur-sm border transition-colors cursor-pointer"
+                                    >
+                                      <Edit3 className="w-3.5 h-3.5" />
+                                    </button>
                                   </div>
-                                  {ip.description && (
-                                    <p className="text-xs text-[#9CA3AC] line-clamp-2 leading-5">
-                                      {ip.description}
-                                    </p>
-                                  )}
-                                </div>
-
-                                <div className="space-y-2.5">
-                                  <div className="flex items-center justify-between gap-3">
-                                    <div className="flex -space-x-2">
-                                      {linked.slice(0, 4).map((g) => (
-                                        <CoverArt
-                                          key={g.id}
-                                          title={g.title}
-                                          src={g.cover}
-                                          className="w-7 h-10 rounded border border-[#111419]"
-                                          placeholderTextClass="text-[8px]"
-                                        />
-                                      ))}
-                                      {linked.length === 0 && (
-                                        <span className="text-[11px] text-[#6E7681]">
-                                          No titles yet
-                                        </span>
-                                      )}
-                                    </div>
-                                    <div className="text-right text-[11px] text-[#9CA3AC] font-num space-y-0.5 shrink-0">
-                                      <div className="text-[#F0F2F4]">
-                                        {formatNumber(linked.length)}{' '}
-                                        {linked.length === 1 ? 'title' : 'titles'}
-                                      </div>
-                                      <div>{formatNumber(hours, 1)}h</div>
-                                    </div>
-                                  </div>
-
                                   {linked.length > 0 && (
-                                    <div className="space-y-1">
-                                      <div className="h-[2px] w-full bg-white/[0.08] rounded-full overflow-hidden">
-                                        <div
-                                          className="h-full bg-[#5FB37A] transition-all duration-200"
-                                          style={{ width: `${pct}%` }}
-                                        />
-                                      </div>
-                                      <div className="flex items-center justify-between text-[10px] text-[#6E7681] font-num">
-                                        <span>
-                                          {completed} / {linked.length} completed
-                                        </span>
-                                        <span>{pct}%</span>
-                                      </div>
+                                    <div className="absolute bottom-0 inset-x-0 h-[3px] bg-black/45">
+                                      <div
+                                        className="h-full bg-[#34C77B] transition-all duration-200"
+                                        style={{ width: `${pct}%` }}
+                                      />
                                     </div>
                                   )}
                                 </div>
                               </div>
-                            </button>
+                              <div className="pt-2 space-y-0.5">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-xs font-semibold text-[var(--text-primary)] truncate group-hover:text-[var(--accent)] transition-colors">
+                                    {ip.name}
+                                  </span>
+                                  {avg != null && (
+                                    <span className="poster-score text-[11px] font-num text-[var(--text-secondary)] shrink-0">
+                                      {formatNumber(avg, 1)}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="poster-meta flex items-center justify-between gap-2 text-[11px] font-num text-[var(--text-muted)]">
+                                  <span className="truncate">
+                                    {formatNumber(linked.length)}{' '}
+                                    {linked.length === 1 ? 'title' : 'titles'}
+                                  </span>
+                                  {yearSpan && <span className="shrink-0">{yearSpan}</span>}
+                                </div>
+                              </div>
+                            </div>
                           );
                         })}
                       </div>
@@ -4186,16 +4606,16 @@ export default function App() {
                 );
               })()}
 
-              {/* FRANCHISE DETAIL */}
+              {/* FRANCHISE DETAIL — Theme-aware light/dark hero with matching 2:3 cover */}
               {route === 'ip' && (
                 <div className="animate-fade-up pb-12 max-w-[1200px] mx-auto">
                   {!selectedIp ? (
                     <div className="py-16 text-center space-y-3">
-                      <p className="text-xs text-[#9CA3AC]">Franchise not found.</p>
+                      <p className="text-xs text-[var(--text-secondary)]">Franchise not found.</p>
                       <button
                         type="button"
                         onClick={() => navigate('ips')}
-                        className="px-4 py-2 rounded-md text-xs bg-[#171B22] text-[#F0F2F4] cursor-pointer"
+                        className="px-4 py-2 rounded-md text-xs bg-[var(--bg-elevated)] text-[var(--text-primary)] border border-[var(--border-subtle)] cursor-pointer"
                       >
                         Back to Franchises
                       </button>
@@ -4209,9 +4629,6 @@ export default function App() {
                         if (ya !== yb) return ya - yb;
                         return a.title.localeCompare(b.title, 'en');
                       });
-                      const availableGames = games
-                        .filter((g) => g.ipId !== selectedIp.id)
-                        .sort((a, b) => a.title.localeCompare(b.title, 'en'));
                       const completedCount = linked.filter(
                         (g) => g.status === 'completed'
                       ).length;
@@ -4244,13 +4661,16 @@ export default function App() {
                           : years[0] === years[years.length - 1]
                             ? String(years[0])
                             : `${years[0]}–${years[years.length - 1]}`;
+                      const heroCover =
+                        selectedIp.cover || linked.find((g) => g.cover)?.cover || '';
+                      const heroBg = selectedIp.background || heroCover;
 
                       return (
                         <div className="space-y-6">
-                          <div className="relative overflow-hidden -mx-5 sm:-mx-8 -mt-6 px-5 sm:px-8 pt-6 pb-8 border-b border-white/[0.08]">
-                            {(selectedIp.background || selectedIp.cover) && (
+                          <div className="hero-surface relative overflow-hidden -mx-4 sm:-mx-5 -mt-4 px-4 sm:px-7 pt-5 pb-7 border-b border-[var(--border-subtle)]">
+                            {heroBg && (
                               <img
-                                src={selectedIp.background || selectedIp.cover}
+                                src={heroBg}
                                 alt=""
                                 aria-hidden="true"
                                 decoding="async"
@@ -4258,90 +4678,90 @@ export default function App() {
                                 className="absolute inset-0 w-full h-full object-cover opacity-20 pointer-events-none"
                               />
                             )}
-                            <div className="absolute inset-0 bg-gradient-to-t from-[#090B0E] via-[#090B0E]/85 to-[#090B0E]/60" />
+                            <div className="hero-overlay-t absolute inset-0" />
+                            <div className="hero-overlay-r absolute inset-0" />
                             <div className="relative space-y-4">
                               <button
                                 type="button"
                                 onClick={() => navigate('ips')}
-                                className="inline-flex items-center gap-1.5 text-xs text-[#9CA3AC] hover:text-[#F0F2F4] cursor-pointer"
+                                className="inline-flex items-center gap-1.5 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
                               >
                                 <ArrowLeft className="w-3.5 h-3.5" />
                                 Franchises
                               </button>
 
-                              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-                                <div className="space-y-2 max-w-2xl">
-                                  <div className="flex flex-wrap items-baseline gap-3">
-                                    <h1 className="text-3xl font-bold text-[#F0F2F4]">
-                                      {selectedIp.name}
-                                    </h1>
-                                    {yearSpan && (
-                                      <span className="text-sm font-num text-[#6E7681]">
-                                        {yearSpan}
-                                      </span>
+                              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-5">
+                                <div className="flex items-end gap-5 min-w-0">
+                                  <CoverArt
+                                    title={selectedIp.name}
+                                    src={heroCover}
+                                    className="hidden sm:block w-[126px] md:w-[144px] aspect-[2/3] card-corner shrink-0 border border-[var(--border-strong)] shadow-lg"
+                                  />
+                                  <div className="space-y-2 max-w-2xl min-w-0">
+                                    <div className="flex flex-wrap items-baseline gap-3">
+                                      <h1 className="font-display text-2xl sm:text-3xl font-bold text-[var(--text-primary)]">
+                                        {selectedIp.name}
+                                      </h1>
+                                      {yearSpan && (
+                                        <span className="text-sm font-num text-[var(--text-muted)]">
+                                          {yearSpan}
+                                        </span>
+                                      )}
+                                    </div>
+                                    {selectedIp.description && (
+                                      <p className="text-sm text-[var(--text-secondary)] leading-6">
+                                        {selectedIp.description}
+                                      </p>
                                     )}
-                                  </div>
-                                  {selectedIp.description && (
-                                    <p className="text-sm text-[#9CA3AC] leading-6">
-                                      {selectedIp.description}
-                                    </p>
-                                  )}
-                                  <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 pt-1 text-xs text-[#9CA3AC]">
-                                    <span className="font-num">
-                                      <strong className="text-[#F0F2F4]">
-                                        {formatNumber(linked.length)}
-                                      </strong>{' '}
-                                      {linked.length === 1 ? 'title' : 'titles'}
-                                    </span>
-                                    <span className="font-num">
-                                      Completed{' '}
-                                      <strong className="text-[#7AC491]">
-                                        {completedCount}/{linked.length} ({pct}%)
-                                      </strong>
-                                    </span>
-                                    <span className="font-num">
-                                      <strong className="text-[#F0F2F4]">
-                                        {formatNumber(hours, 1)}h
-                                      </strong>{' '}
-                                      logged
-                                    </span>
-                                    <span className="font-num">
-                                      Avg score{' '}
-                                      <strong className="text-[#F0F2F4]">
-                                        {avg != null ? formatNumber(avg, 1) : '—'}
-                                      </strong>
-                                    </span>
-                                    {priced.length > 0 && (
-                                      <span className="font-num">
-                                        Spent{' '}
-                                        <strong className="text-[#F0F2F4]">
-                                          {formatCurrency(totalSpent)}
+                                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-1 text-xs text-[var(--text-secondary)] font-num">
+                                      <span>
+                                        <strong className="text-[var(--text-primary)]">
+                                          {formatNumber(linked.length)}
+                                        </strong>{' '}
+                                        {linked.length === 1 ? 'title' : 'titles'}
+                                      </span>
+                                      <span>
+                                        <strong className="text-[#2EA868]">
+                                          {completedCount}/{linked.length}
+                                        </strong>{' '}
+                                        ({pct}%)
+                                      </span>
+                                      <span>
+                                        <strong className="text-[var(--text-primary)]">
+                                          {formatNumber(hours, 1)}h
                                         </strong>
                                       </span>
-                                    )}
+                                      {avg != null && (
+                                        <span>
+                                          Avg{' '}
+                                          <strong className="text-[var(--text-primary)]">
+                                            {formatNumber(avg, 1)}
+                                          </strong>
+                                        </span>
+                                      )}
+                                      {priced.length > 0 && (
+                                        <span>
+                                          <strong className="text-[var(--text-primary)]">
+                                            {formatCurrency(totalSpent)}
+                                          </strong>
+                                        </span>
+                                      )}
+                                    </div>
                                   </div>
                                 </div>
 
                                 <div className="flex flex-wrap items-center gap-2 shrink-0">
                                   <button
                                     type="button"
-                                    onClick={() => openAddGame(selectedIp.id)}
-                                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md text-xs font-semibold btn-primary cursor-pointer"
-                                  >
-                                    <Plus className="w-3.5 h-3.5" />
-                                    New Game
-                                  </button>
-                                  <button
-                                    type="button"
                                     onClick={() => openEditIp(selectedIp)}
-                                    className="px-3.5 py-2 rounded-md text-xs bg-[#171B22] hover:bg-[#1F252F] text-[#F0F2F4] border border-white/[0.08] cursor-pointer"
+                                    className="px-3.5 py-2 rounded-lg text-xs bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] border border-[var(--border-subtle)] cursor-pointer"
                                   >
                                     Edit
                                   </button>
                                   <button
                                     type="button"
                                     onClick={() => requestDeleteIp(selectedIp)}
-                                    className="px-3.5 py-2 rounded-md text-xs text-[#D96B6B] hover:bg-[#D96B6B]/10 cursor-pointer"
+                                    className="px-3.5 py-2 rounded-lg text-xs text-[#D96B6B] hover:bg-[#D96B6B]/10 cursor-pointer"
                                   >
                                     Delete
                                   </button>
@@ -4350,52 +4770,17 @@ export default function App() {
                             </div>
                           </div>
 
-                          {/* Franchise Toolbar: Attach Existing + View Toggle */}
-                          <div className="flex flex-wrap items-center justify-between gap-3">
-                            {availableGames.length > 0 ? (
-                              <div className="flex flex-wrap items-center gap-2">
-                                <select
-                                  value={addToIpGameId}
-                                  onChange={(e) => setAddToIpGameId(e.target.value)}
-                                  className="bg-[#111419] border border-white/[0.08] rounded-md px-3 py-1.5 text-xs text-[#F0F2F4] min-w-[210px] focus:outline-none focus:border-[#3B93FF]"
-                                >
-                                  <option value="">Attach existing game...</option>
-                                  {availableGames.map((g) => (
-                                    <option key={g.id} value={g.id}>
-                                      {g.title}
-                                      {g.releaseYear ? ` (${g.releaseYear})` : ''}
-                                    </option>
-                                  ))}
-                                </select>
-                                <button
-                                  type="button"
-                                  disabled={!addToIpGameId}
-                                  onClick={() => {
-                                    if (!addToIpGameId) return;
-                                    void handleAssignGameFranchise(
-                                      addToIpGameId,
-                                      selectedIp.id
-                                    );
-                                    setAddToIpGameId('');
-                                  }}
-                                  className="px-3 py-1.5 rounded-md text-xs font-medium bg-[#171B22] hover:bg-[#1F252F] text-[#F0F2F4] border border-white/[0.08] disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
-                                >
-                                  Add
-                                </button>
-                              </div>
-                            ) : (
-                              <div />
-                            )}
-
-                            {linked.length > 0 && (
-                              <div className="flex items-center bg-[#111419] border border-white/[0.08] rounded-md p-0.5 text-xs">
+                          {/* Franchise Toolbar: View Toggle */}
+                          {linked.length > 0 && (
+                            <div className="flex items-center justify-end">
+                              <div className="flex items-center bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg p-0.5 text-xs">
                                 <button
                                   type="button"
                                   onClick={() => setIpViewMode('grid')}
-                                  className={`px-3 py-1 rounded cursor-pointer transition-colors ${
+                                  className={`px-3 py-1 rounded-md cursor-pointer transition-colors ${
                                     ipViewMode === 'grid'
-                                      ? 'bg-[#1F252F] text-[#F0F2F4]'
-                                      : 'text-[#6E7681] hover:text-[#F0F2F4]'
+                                      ? 'bg-[var(--bg-hover)] text-[var(--text-primary)]'
+                                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                                   }`}
                                 >
                                   Grid
@@ -4403,25 +4788,25 @@ export default function App() {
                                 <button
                                   type="button"
                                   onClick={() => setIpViewMode('timeline')}
-                                  className={`px-3 py-1 rounded cursor-pointer transition-colors ${
+                                  className={`px-3 py-1 rounded-md cursor-pointer transition-colors ${
                                     ipViewMode === 'timeline'
-                                      ? 'bg-[#1F252F] text-[#F0F2F4]'
-                                      : 'text-[#6E7681] hover:text-[#F0F2F4]'
+                                      ? 'bg-[var(--bg-hover)] text-[var(--text-primary)]'
+                                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                                   }`}
                                 >
                                   Timeline
                                 </button>
                               </div>
-                            )}
-                          </div>
+                            </div>
+                          )}
 
                           {linked.length === 0 ? (
-                            <div className="bg-[#111419] border border-white/[0.08] rounded-lg py-12 text-center text-xs text-[#6E7681]">
-                              No games linked to this franchise yet. Attach an existing title above or add a new game.
+                            <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl py-12 text-center text-xs text-[var(--text-muted)]">
+                              No games linked yet.
                             </div>
                           ) : ipViewMode === 'grid' ? (
                             <div
-                              className="grid gap-4"
+                              className="grid gap-3"
                               style={{
                                 gridTemplateColumns: `repeat(auto-fill, minmax(${LIBRARY_SIZE_PX[librarySize]}px, 1fr))`,
                               }}
@@ -4438,16 +4823,16 @@ export default function App() {
                               ))}
                             </div>
                           ) : (
-                            <div className="bg-[#111419] border border-white/[0.08] rounded-lg divide-y divide-white/[0.06]">
+                            <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl divide-y divide-[var(--border-subtle)]">
                               {timelineGames.map((g) => {
                                 const hrs = gameHoursMap.get(g.id) || 0;
                                 return (
                                   <div
                                     key={g.id}
-                                    className="flex items-center justify-between gap-4 px-4 py-3 hover:bg-[#171B22]/40 transition-colors"
+                                    className="flex items-center justify-between gap-4 px-4 py-3 hover:bg-[var(--bg-hover)]/50 transition-colors"
                                   >
                                     <div className="flex items-center gap-4 min-w-0 flex-1">
-                                      <div className="w-12 text-xs font-num font-semibold text-[#9CA3AC] shrink-0">
+                                      <div className="w-12 text-xs font-num font-semibold text-[var(--text-secondary)] shrink-0">
                                         {g.releaseYear || '—'}
                                       </div>
                                       <button
@@ -4458,14 +4843,14 @@ export default function App() {
                                         <CoverArt
                                           title={g.title}
                                           src={g.cover}
-                                          className="w-9 h-[50px] rounded shrink-0"
+                                          className="w-9 h-[50px] card-corner-sm shrink-0"
                                           placeholderTextClass="text-[10px]"
                                         />
                                         <div className="min-w-0">
-                                          <div className="text-sm font-medium text-[#F0F2F4] truncate">
+                                          <div className="text-sm font-medium text-[var(--text-primary)] truncate">
                                             {g.title}
                                           </div>
-                                          <div className="text-xs text-[#6E7681] mt-0.5 truncate">
+                                          <div className="text-xs text-[var(--text-muted)] mt-0.5 truncate">
                                             <span className={STATUS_META[g.status].textClass}>
                                               {STATUS_META[g.status].label}
                                             </span>
@@ -4491,7 +4876,7 @@ export default function App() {
                                       onClick={() => void handleAssignGameFranchise(g.id, null)}
                                       title="Remove from franchise"
                                       aria-label="Remove from franchise"
-                                      className="p-1.5 rounded text-[#6E7681] hover:text-[#D96B6B] hover:bg-[#D96B6B]/10 cursor-pointer shrink-0"
+                                      className="p-1.5 rounded text-[var(--text-muted)] hover:text-[#D96B6B] hover:bg-[#D96B6B]/10 cursor-pointer shrink-0"
                                     >
                                       <X className="w-3.5 h-3.5" />
                                     </button>
@@ -4507,108 +4892,18 @@ export default function App() {
                 </div>
               )}
 
-              {/* CUSTOM LISTS GRID */}
-              {route === 'lists' && (
-                <div className="animate-fade-up space-y-4 pb-8 max-w-[1200px] mx-auto">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex items-baseline gap-2.5">
-                      <h1 className="text-lg sm:text-xl font-bold text-[#F2F5F8]">Collections</h1>
-                      <span className="text-xs text-[#6C7480] font-num">
-                        {formatNumber(customLists.length)}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={openAddList}
-                      className="h-8 inline-flex items-center gap-1.5 px-3 rounded-lg text-xs font-semibold btn-primary cursor-pointer"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      New Collection
-                    </button>
-                  </div>
-
-                  {customLists.length === 0 ? (
-                    <div className="bg-[#111419] border border-white/[0.08] rounded-lg py-10 text-center space-y-3">
-                      <p className="text-xs text-[#9EA6B2]">No collections yet.</p>
-                      <button
-                        type="button"
-                        onClick={openAddList}
-                        className="h-8 px-3.5 rounded-lg text-xs font-semibold btn-primary cursor-pointer"
-                      >
-                        Create First Collection
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                      {customLists.map((lst) => {
-                        const listGames = lst.gameIds
-                          .map((id) => gameMap.get(id))
-                          .filter((g): g is GameRecord => Boolean(g));
-                        return (
-                          <button
-                            key={lst.id}
-                            type="button"
-                            onClick={() => navigate('list', { listId: lst.id })}
-                            className="group bg-[#111419] border border-white/[0.08] hover:border-white/20 rounded-lg p-3.5 text-left card-lift transition-colors flex flex-col justify-between gap-3 cursor-pointer"
-                          >
-                            <div className="space-y-1.5">
-                              <div className="flex items-center justify-between gap-2">
-                                <h3 className="text-sm font-semibold text-[#F0F2F4] truncate">
-                                  {lst.name}
-                                </h3>
-                                {lst.isRanked && (
-                                  <span className="text-[11px] text-[#78B9FF] shrink-0">
-                                    Ranked
-                                  </span>
-                                )}
-                              </div>
-                              {lst.description && (
-                                <p className="text-xs text-[#9CA3AC] line-clamp-2 leading-5">
-                                  {lst.description}
-                                </p>
-                              )}
-                            </div>
-
-                            <div className="flex items-end justify-between gap-3">
-                              <div className="flex -space-x-2">
-                                {listGames.slice(0, 4).map((g) => (
-                                  <CoverArt
-                                    key={g.id}
-                                    title={g.title}
-                                    src={g.cover}
-                                    className="w-8 h-12 rounded border border-[#111419]"
-                                    placeholderTextClass="text-[9px]"
-                                  />
-                                ))}
-                                {listGames.length === 0 && (
-                                  <span className="text-[11px] text-[#6E7681]">Empty shelf</span>
-                                )}
-                              </div>
-                              <span className="text-xs font-num text-[#9CA3AC] shrink-0">
-                                {formatNumber(listGames.length)}{' '}
-                                {listGames.length === 1 ? 'title' : 'titles'}
-                              </span>
-                            </div>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              )}
-
               {/* CUSTOM LIST DETAIL */}
               {route === 'list' && (
                 <div className="animate-fade-up pb-12 max-w-[1040px] mx-auto">
                   {!selectedList ? (
                     <div className="py-16 text-center space-y-3">
-                      <p className="text-xs text-[#9CA3AC]">List not found.</p>
+                      <p className="text-xs text-[#9CA3AC]">Collection not found.</p>
                       <button
                         type="button"
-                        onClick={() => navigate('lists')}
+                        onClick={() => navigate('dashboard')}
                         className="px-4 py-2 rounded-md text-xs bg-[#171B22] text-[#F0F2F4] cursor-pointer"
                       >
-                        Back to Collections
+                        Back to Home
                       </button>
                     </div>
                   ) : (
@@ -4625,11 +4920,11 @@ export default function App() {
                           <div className="space-y-4 pb-6 border-b border-white/[0.08]">
                             <button
                               type="button"
-                              onClick={() => navigate('lists')}
+                              onClick={() => navigate('dashboard')}
                               className="inline-flex items-center gap-1.5 text-xs text-[#9CA3AC] hover:text-[#F0F2F4] cursor-pointer"
                             >
                               <ArrowLeft className="w-3.5 h-3.5" />
-                              Lists
+                              Home
                             </button>
 
                             <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
@@ -4730,7 +5025,7 @@ export default function App() {
                                       <CoverArt
                                         title={g.title}
                                         src={g.cover}
-                                        className="w-9 h-[50px] rounded shrink-0"
+                                        className="w-9 h-[50px] card-corner-sm shrink-0"
                                         placeholderTextClass="text-[10px]"
                                       />
                                       <div className="min-w-0">
@@ -4814,77 +5109,115 @@ export default function App() {
                 </div>
               )}
 
-              {/* UNIFIED STATISTICS HUB: compact VS Code-style two-column layout */}
+              {/* UNIFIED HUB: borderless two-column layout matching Settings */}
               {(route === 'statistics' ||
                 route === 'history' ||
                 route === 'backlog' ||
                 route === 'compare' ||
                 route === 'suggestions') && (() => {
                 const statsSections = [
-                  { id: 'statistics', label: 'Analytics', count: null },
-                  { id: 'history', label: 'History', count: experiences.length },
-                  { id: 'backlog', label: 'Backlog', count: backlogGames.length },
-                  { id: 'compare', label: 'Compare', count: null },
-                  { id: 'suggestions', label: 'Suggestions', count: null },
+                  { id: 'statistics', label: 'Analytics', icon: BarChart3, count: null },
+                  { id: 'history', label: 'History', icon: Clock, count: experiences.length },
+                  { id: 'backlog', label: 'Backlog', icon: Bookmark, count: backlogGames.length },
+                  { id: 'compare', label: 'Compare', icon: Layers, count: null },
+                  { id: 'suggestions', label: 'Suggestions', icon: Sparkles, count: null },
                 ] as const;
-                const activeMeta =
-                  statsSections.find((s) => s.id === route) || statsSections[0];
+
+                const activeSugSearch =
+                  suggestionsKind === 'games'
+                    ? famousListQuery
+                    : suggestionsKind === 'dlcs'
+                    ? dlcListQuery
+                    : franchiseListQuery;
+                const setActiveSugSearch = (val: string) => {
+                  if (suggestionsKind === 'games') {
+                    setFamousListQuery(val);
+                    setSuggestionsVisibleCount(40);
+                  } else if (suggestionsKind === 'dlcs') {
+                    setDlcListQuery(val);
+                    setDlcSuggestionsVisibleCount(40);
+                  } else {
+                    setFranchiseListQuery(val);
+                    setFranchiseSuggestionsVisibleCount(40);
+                  }
+                };
 
                 return (
-                <div className="animate-fade-up pb-8 max-w-[1280px] mx-auto space-y-3">
-                  {/* Top Bar matching Settings */}
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2.5 border-b border-white/[0.08]">
-                    <div className="flex items-baseline gap-2 shrink-0 sm:w-[152px]">
-                      <h1 className="text-base font-semibold text-[#F0F2F4]">Statistics</h1>
-                      <span className="text-[10px] text-[#6E7681]">Local</span>
-                    </div>
-                    <div className="flex flex-1 flex-wrap items-center justify-between gap-2 min-w-0 text-xs">
-                      <div className="text-[#9CA3AC] truncate">
-                        <span className="text-[#6E7681]">Statistics / </span>
-                        <span className="text-[#F0F2F4] font-medium">{activeMeta.label}</span>
-                      </div>
-                      <div className="flex items-center gap-3 text-[11px] font-num text-[#6E7681] shrink-0">
-                        <span>{formatNumber(games.length)} titles</span>
-                        <span>{formatNumber(experiences.length)} sessions</span>
-                        <span>{formatNumber(backlogGames.length)} backlog</span>
-                      </div>
-                    </div>
-                  </div>
+                <div className="animate-fade-up pb-8 max-w-[1080px] mx-auto space-y-4">
+                  {/* Two-column Borderless Layout matching Settings */}
+                  <div className="flex flex-col sm:flex-row gap-6 items-start pt-1">
+                    <aside className="w-full sm:w-[168px] shrink-0 space-y-2.5">
+                      {route === 'suggestions' && (
+                        <div className="relative">
+                          <Search className="w-3 h-3 text-[var(--text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                          <input
+                            type="text"
+                            value={activeSugSearch}
+                            onChange={(e) => setActiveSugSearch(e.target.value)}
+                            placeholder={
+                              suggestionsKind === 'games'
+                                ? 'Search games...'
+                                : suggestionsKind === 'dlcs'
+                                ? 'Search DLCs...'
+                                : 'Search franchises...'
+                            }
+                            aria-label="Search suggestions"
+                            className="w-full bg-[var(--bg-surface)]/70 border border-[var(--border-subtle)] rounded-md pl-7 pr-6 py-1 text-[11px] text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
+                          />
+                          {activeSugSearch && (
+                            <button
+                              type="button"
+                              onClick={() => setActiveSugSearch('')}
+                              aria-label="Clear suggestions search"
+                              className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          )}
+                        </div>
+                      )}
 
-                  {/* Two-column VS Code Layout */}
-                  <div className="flex flex-col sm:flex-row gap-4 items-start">
-                    <nav
-                      aria-label="Statistics sections"
-                      className="w-full sm:w-[152px] shrink-0 flex sm:flex-col gap-0.5 overflow-x-auto sm:overflow-visible border-b sm:border-b-0 border-white/[0.08] pb-1.5 sm:pb-0"
-                    >
-                      {statsSections.map((tab) => {
-                        const active = route === tab.id;
-                        return (
-                          <button
-                            key={tab.id}
-                            type="button"
-                            onClick={() => navigate(tab.id)}
-                            className={`relative flex items-center justify-between gap-2 text-left px-2.5 py-1.5 text-xs rounded-sm whitespace-nowrap transition-colors cursor-pointer ${
-                              active
-                                ? 'text-[#F0F2F4] bg-[#111419] font-medium'
-                                : 'text-[#9CA3AC] hover:text-[#F0F2F4] hover:bg-[#111419]/50'
-                            }`}
-                          >
-                            {active && (
-                              <span className="hidden sm:block absolute left-0 top-1 bottom-1 w-[2px] bg-[#3B93FF]" />
-                            )}
-                            <span className="truncate">{tab.label}</span>
-                            {tab.count != null && (
-                              <span className="text-[10px] font-num text-[#6E7681] shrink-0">
-                                {formatNumber(tab.count)}
+                      <nav
+                        aria-label="Archive sections"
+                        className="w-full flex sm:flex-col gap-0.5 overflow-x-auto sm:overflow-visible border-b sm:border-b-0 border-[var(--border-subtle)] pb-2 sm:pb-0"
+                      >
+                        {statsSections.map((tab) => {
+                          const Icon = tab.icon;
+                          const active = route === tab.id;
+                          return (
+                            <button
+                              key={tab.id}
+                              type="button"
+                              onClick={() => navigate(tab.id)}
+                              className={`relative flex items-center justify-between gap-2 text-left px-2.5 py-2 text-xs rounded-md whitespace-nowrap transition-colors cursor-pointer ${
+                                active
+                                  ? 'text-[var(--text-primary)] bg-[var(--bg-surface)]/80 font-medium'
+                                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface)]/45'
+                              }`}
+                            >
+                              {active && (
+                                <span className="hidden sm:block absolute left-0 top-1.5 bottom-1.5 w-[2.5px] rounded-full bg-[var(--accent)]" />
+                              )}
+                              <span className="flex items-center gap-2 min-w-0">
+                                <Icon
+                                  className={`w-3.5 h-3.5 shrink-0 ${
+                                    active ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'
+                                  }`}
+                                />
+                                <span className="truncate">{tab.label}</span>
                               </span>
-                            )}
-                          </button>
-                        );
-                      })}
-                    </nav>
+                              {tab.count != null && (
+                                <span className="text-[10px] font-num text-[var(--text-muted)] shrink-0">
+                                  {formatNumber(tab.count)}
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </nav>
+                    </aside>
 
-                    <div className="flex-1 min-w-0 w-full space-y-3">
+                    <div className="flex-1 min-w-0 w-full space-y-4">
                   {/* ANALYTICS TAB */}
                   {route === 'statistics' && (
                     <Suspense
@@ -4925,35 +5258,20 @@ export default function App() {
 
                   {/* HISTORY TAB */}
                   {route === 'history' && (
-                    <div className="space-y-4 max-w-[960px]">
-                      <p className="text-xs text-[#9CA3AC]">
-                        <span className="font-num text-[#F0F2F4]">
-                          {formatNumber(
-                            experiences.reduce((s, e) => s + (e.hours || 0), 0),
-                            1
-                          )}
-                          h
-                        </span>{' '}
-                        across{' '}
-                        <span className="font-num text-[#F0F2F4]">
-                          {formatNumber(experiences.length)}
-                        </span>{' '}
-                        logged sessions.
-                      </p>
-
+                    <div>
                       {sortedExperiences.length === 0 ? (
-                        <div className="bg-[#111419] border border-white/[0.08] rounded-lg py-10 text-center text-xs text-[#6E7681]">
+                        <div className="py-12 text-center text-xs text-[var(--text-muted)]">
                           No sessions logged yet.
                         </div>
                       ) : (
-                        <div className="bg-[#111419] border border-white/[0.08] rounded-lg overflow-hidden divide-y divide-white/[0.06]">
+                        <div className="divide-y divide-[var(--border-subtle)]">
                           {sortedExperiences.map((exp) => {
                             const g = gameMap.get(exp.gameId);
                             if (!g) return null;
                             return (
                               <div
                                 key={exp.id}
-                                className="flex items-start justify-between gap-3 px-3 py-2.5 hover:bg-[#171B22]/40 transition-colors"
+                                className="flex items-start justify-between gap-3 py-2.5 px-2 -mx-2 rounded-md hover:bg-[var(--bg-surface)]/50 transition-colors"
                               >
                                 <button
                                   type="button"
@@ -4963,14 +5281,14 @@ export default function App() {
                                   <CoverArt
                                     title={g.title}
                                     src={g.cover}
-                                    className="w-8 h-11 rounded shrink-0"
+                                    className="w-8 h-10 card-corner-sm shrink-0"
                                     placeholderTextClass="text-[9px]"
                                   />
                                   <div className="min-w-0 space-y-0.5">
-                                    <div className="text-xs font-semibold text-[#F0F2F4] truncate">
+                                    <div className="text-xs font-semibold text-[var(--text-primary)] truncate">
                                       {g.title}
                                     </div>
-                                    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-[#9CA3AC]">
+                                    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-[var(--text-secondary)]">
                                       <span className="font-num">
                                         {formatDate(exp.startedAt || exp.createdAt)}
                                         {exp.finishedAt ? ` — ${formatDate(exp.finishedAt)}` : ''}
@@ -4986,7 +5304,7 @@ export default function App() {
                                       )}
                                     </div>
                                     {exp.notes && (
-                                      <p className="text-[11px] text-[#D1D5DB] leading-4 line-clamp-2">
+                                      <p className="text-[11px] text-[var(--text-secondary)] leading-4 line-clamp-1">
                                         {exp.notes}
                                       </p>
                                     )}
@@ -4998,7 +5316,7 @@ export default function App() {
                                     onClick={() => openEditSession(g, exp)}
                                     title="Edit session"
                                     aria-label="Edit session"
-                                    className="p-1 rounded text-[#6E7681] hover:text-[#F0F2F4] hover:bg-[#1F252F] cursor-pointer"
+                                    className="p-1.5 rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
                                   >
                                     <Edit3 className="w-3.5 h-3.5" />
                                   </button>
@@ -5007,7 +5325,7 @@ export default function App() {
                                     onClick={() => void handleDeleteExperience(exp.id)}
                                     title="Delete session"
                                     aria-label="Delete session"
-                                    className="p-1 rounded text-[#6E7681] hover:text-[#D96B6B] hover:bg-[#D96B6B]/10 cursor-pointer"
+                                    className="p-1.5 rounded-md text-[var(--text-muted)] hover:text-[#D96B6B] hover:bg-[#D96B6B]/10 cursor-pointer"
                                   >
                                     <Trash2 className="w-3.5 h-3.5" />
                                   </button>
@@ -5023,12 +5341,8 @@ export default function App() {
                   {/* BACKLOG TAB */}
                   {route === 'backlog' && (
                     <div className="space-y-3.5">
-                      <div className="flex flex-wrap items-center justify-between gap-2.5">
-                        <p className="text-xs text-[#9CA3AC] font-num">
-                          {formatNumber(backlogGames.length)} queued{' '}
-                          {backlogGames.length === 1 ? 'title' : 'titles'}
-                        </p>
-                        <div className="flex flex-wrap items-center gap-2">
+                      {backlogGames.length > 0 && (
+                        <div className="flex flex-wrap items-center justify-end gap-2">
                           {plugins.timeEstimates && backlogGames.length > 1 && (
                             <select
                               value={backlogSort}
@@ -5036,35 +5350,25 @@ export default function App() {
                                 setBacklogSort(e.target.value as 'recent' | 'shortest')
                               }
                               aria-label="Sort backlog"
-                              className="bg-[#111419] border border-white/[0.08] rounded-md px-2.5 py-1.5 text-xs text-[#D1D5DB] focus:outline-none focus:border-[#3B93FF]"
+                              className="bg-[var(--bg-surface)]/70 border border-[var(--border-subtle)] rounded-md px-2.5 py-1.5 text-xs text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
                             >
                               <option value="recent">Recently updated</option>
                               <option value="shortest">Shortest estimate</option>
                             </select>
                           )}
-                          {backlogGames.length > 0 && (
-                            <button
-                              type="button"
-                              onClick={pickRandomBacklog}
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium bg-[#171B22] hover:bg-[#1F252F] text-[#F0F2F4] border border-white/[0.08] cursor-pointer"
-                            >
-                              <Shuffle className="w-3.5 h-3.5" />
-                              Pick Random
-                            </button>
-                          )}
                           <button
                             type="button"
-                            onClick={() => openAddGame()}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold btn-primary cursor-pointer"
+                            onClick={pickRandomBacklog}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium bg-[var(--bg-surface)]/70 hover:bg-[var(--bg-hover)] text-[var(--text-primary)] border border-[var(--border-subtle)] cursor-pointer transition-colors"
                           >
-                            <Plus className="w-3.5 h-3.5" />
-                            Add Game
+                            <Shuffle className="w-3.5 h-3.5" />
+                            Pick Random
                           </button>
                         </div>
-                      </div>
+                      )}
 
                       {backlogGames.length === 0 ? (
-                        <div className="bg-[#111419] border border-white/[0.08] rounded-lg py-10 text-center text-xs text-[#6E7681]">
+                        <div className="py-12 text-center text-xs text-[var(--text-muted)]">
                           Your backlog is empty.
                         </div>
                       ) : (
@@ -5089,9 +5393,11 @@ export default function App() {
                     </div>
                   )}
 
-                  {/* SUGGESTIONS TAB — Separated into Suggested Games & Suggested DLCs */}
+                  {/* SUGGESTIONS TAB — Games, DLCs & Franchises */}
                   {route === 'suggestions' && (() => {
                     const isGamesTab = suggestionsKind === 'games';
+                    const isDlcsTab = suggestionsKind === 'dlcs';
+                    const isFranchisesTab = suggestionsKind === 'franchises';
                     const normText = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ');
 
                     // Games data
@@ -5139,7 +5445,6 @@ export default function App() {
                       return (
                         entry.title.toLowerCase().includes(dlcQuery) ||
                         entry.parentGame.toLowerCase().includes(dlcQuery) ||
-                        entry.developer.toLowerCase().includes(dlcQuery) ||
                         entry.type.toLowerCase().includes(dlcQuery) ||
                         String(entry.releaseYear).includes(dlcQuery) ||
                         (entry.aliases?.some((a) => a.toLowerCase().includes(dlcQuery)) ?? false)
@@ -5148,98 +5453,209 @@ export default function App() {
                     const visibleDlcs = filteredDlcs.slice(0, dlcSuggestionsVisibleCount);
                     const hasMoreDlcs = filteredDlcs.length > visibleDlcs.length;
 
+                    // Franchises data (derived purely from existing game suggestions)
+                    const franchiseQuery = franchiseListQuery.trim().toLowerCase();
+                    const ipByNormName = new Map(ips.map((i) => [normText(i.name), i]));
+                    const getFranchiseStatus = (franchise: FamousFranchiseEntry) => {
+                      const existingIp = ipByNormName.get(normText(franchise.name)) ?? null;
+                      let ownedCount = 0;
+                      let needsLinkCount = 0;
+                      for (const g of franchise.games) {
+                        const existingGame = gamesByNormalizedTitle.get(normText(g.title));
+                        if (existingGame) {
+                          ownedCount++;
+                          if (!existingGame.ipId) needsLinkCount++;
+                        }
+                      }
+                      const allAdded =
+                        Boolean(existingIp) &&
+                        ownedCount === franchise.games.length &&
+                        needsLinkCount === 0;
+                      return { existingIp, ownedCount, needsLinkCount, allAdded };
+                    };
+                    const addedFranchisesCount = allFranchiseSuggestions.filter(
+                      (f) => getFranchiseStatus(f).allAdded
+                    ).length;
+                    const filteredFranchises = allFranchiseSuggestions.filter((franchise) => {
+                      const { allAdded } = getFranchiseStatus(franchise);
+                      if (franchiseSuggestionFilter === 'missing' && allAdded) return false;
+                      if (franchiseSuggestionFilter === 'added' && !allAdded) return false;
+                      if (!franchiseQuery) return true;
+                      return (
+                        franchise.name.toLowerCase().includes(franchiseQuery) ||
+                        franchise.games.some((g) =>
+                          g.title.toLowerCase().includes(franchiseQuery)
+                        )
+                      );
+                    });
+                    const visibleFranchises = filteredFranchises.slice(
+                      0,
+                      franchiseSuggestionsVisibleCount
+                    );
+                    const hasMoreFranchises =
+                      filteredFranchises.length > visibleFranchises.length;
+
                     return (
-                      <div className="space-y-4">
-                        {/* Separate Games vs DLCs switcher */}
-                        <div className="flex flex-wrap items-center justify-between gap-3 pb-2 border-b border-white/[0.06]">
-                          <div className="inline-flex items-center gap-1 bg-[#111419] border border-white/[0.08] rounded-lg p-1">
+                      <div className="space-y-3">
+                        {/* Single clean top bar: Games/DLCs/Franchises switcher + filter + Add button */}
+                        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)]">
+                          <div className="flex items-center gap-5 -mb-px">
                             <button
                               type="button"
                               onClick={() => setSuggestionsKind('games')}
-                              className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                              className={`pb-2.5 text-xs font-medium transition-colors cursor-pointer border-b-2 whitespace-nowrap ${
                                 isGamesTab
-                                  ? 'bg-[#1F252F] text-[#F0F2F4]'
-                                  : 'text-[#6E7681] hover:text-[#9CA3AC]'
+                                  ? 'border-[var(--accent)] text-[var(--text-primary)]'
+                                  : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                               }`}
                             >
-                              Suggested Games
-                              <span className="ml-1.5 font-num text-[11px] opacity-75">
+                              Games
+                              <span className="ml-1.5 font-num text-[11px] opacity-70">
                                 {formatNumber(allSuggestions.length)}
                               </span>
                             </button>
                             <button
                               type="button"
                               onClick={() => setSuggestionsKind('dlcs')}
-                              className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer ${
-                                !isGamesTab
-                                  ? 'bg-[#1F252F] text-[#F0F2F4]'
-                                  : 'text-[#6E7681] hover:text-[#9CA3AC]'
+                              className={`pb-2.5 text-xs font-medium transition-colors cursor-pointer border-b-2 whitespace-nowrap ${
+                                isDlcsTab
+                                  ? 'border-[var(--accent)] text-[var(--text-primary)]'
+                                  : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                               }`}
                             >
-                              Suggested DLCs
-                              <span className="ml-1.5 font-num text-[11px] opacity-75">
+                              DLCs
+                              <span className="ml-1.5 font-num text-[11px] opacity-70">
                                 {formatNumber(allDlcSuggestions.length)}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setSuggestionsKind('franchises')}
+                              className={`pb-2.5 text-xs font-medium transition-colors cursor-pointer border-b-2 whitespace-nowrap ${
+                                isFranchisesTab
+                                  ? 'border-[var(--accent)] text-[var(--text-primary)]'
+                                  : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                              }`}
+                            >
+                              Franchises
+                              <span className="ml-1.5 font-num text-[11px] opacity-70">
+                                {formatNumber(allFranchiseSuggestions.length)}
                               </span>
                             </button>
                           </div>
 
-                          {isGamesTab ? (
-                            <div className="flex flex-wrap items-center gap-2">
-                              <button
-                                type="button"
-                                onClick={() => setSuggestionsExpandedView((prev) => !prev)}
-                                className="px-3 py-1.5 rounded-md text-xs font-medium bg-[#171B22] hover:bg-[#1F252F] text-[#F0F2F4] border border-white/[0.08] cursor-pointer"
-                              >
-                                {suggestionsExpandedView ? 'Compact Height' : 'Expand List'}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setNewSugOpen((prev) => !prev)}
-                                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md text-xs font-semibold btn-primary cursor-pointer"
-                              >
-                                <Plus className="w-3.5 h-3.5" />
-                                {newSugOpen ? 'Close Form' : 'Add Game Suggestion'}
-                              </button>
-                            </div>
-                          ) : (
-                            <div className="flex flex-wrap items-center gap-2">
-                              <button
-                                type="button"
-                                onClick={() => setDlcSuggestionsExpandedView((prev) => !prev)}
-                                className="px-3 py-1.5 rounded-md text-xs font-medium bg-[#171B22] hover:bg-[#1F252F] text-[#F0F2F4] border border-white/[0.08] cursor-pointer"
-                              >
-                                {dlcSuggestionsExpandedView ? 'Compact Height' : 'Expand List'}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setNewDlcSugOpen((prev) => !prev)}
-                                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md text-xs font-semibold btn-primary cursor-pointer"
-                              >
-                                <Plus className="w-3.5 h-3.5" />
-                                {newDlcSugOpen ? 'Close Form' : 'Add DLC Suggestion'}
-                              </button>
-                            </div>
-                          )}
+                          <div className="flex flex-wrap items-center gap-2 pb-1.5">
+                            {isGamesTab ? (
+                              <>
+                                <div className="flex items-center gap-0.5">
+                                  {(
+                                    [
+                                      { id: 'all', label: 'All' },
+                                      { id: 'missing', label: 'Missing' },
+                                      { id: 'added', label: `Added (${addedGamesCount})` },
+                                    ] as const
+                                  ).map((f) => (
+                                    <button
+                                      key={f.id}
+                                      type="button"
+                                      onClick={() => {
+                                        setSuggestionFilter(f.id);
+                                        setSuggestionsVisibleCount(40);
+                                      }}
+                                      className={`px-2 py-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                                        suggestionFilter === f.id
+                                          ? 'bg-[var(--bg-surface)]/90 text-[var(--text-primary)]'
+                                          : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface)]/45'
+                                      }`}
+                                    >
+                                      {f.label}
+                                    </button>
+                                  ))}
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => setNewSugOpen((prev) => !prev)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold btn-primary cursor-pointer"
+                                >
+                                  <Plus className="w-3.5 h-3.5" />
+                                  {newSugOpen ? 'Close' : 'Add'}
+                                </button>
+                              </>
+                            ) : isDlcsTab ? (
+                              <>
+                                <div className="flex items-center gap-0.5">
+                                  {(
+                                    [
+                                      { id: 'all', label: 'All' },
+                                      { id: 'owned', label: `Mine (${ownedBaseDlcCount})` },
+                                      { id: 'added', label: `Added (${addedDlcCount})` },
+                                    ] as const
+                                  ).map((f) => (
+                                    <button
+                                      key={f.id}
+                                      type="button"
+                                      onClick={() => {
+                                        setDlcSuggestionFilter(f.id);
+                                        setDlcSuggestionsVisibleCount(40);
+                                      }}
+                                      className={`px-2 py-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                                        dlcSuggestionFilter === f.id
+                                          ? 'bg-[var(--bg-surface)]/90 text-[var(--text-primary)]'
+                                          : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface)]/45'
+                                      }`}
+                                    >
+                                      {f.label}
+                                    </button>
+                                  ))}
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => setNewDlcSugOpen((prev) => !prev)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold btn-primary cursor-pointer"
+                                >
+                                  <Plus className="w-3.5 h-3.5" />
+                                  {newDlcSugOpen ? 'Close' : 'Add'}
+                                </button>
+                              </>
+                            ) : (
+                              <div className="flex items-center gap-0.5">
+                                {(
+                                  [
+                                    { id: 'all', label: 'All' },
+                                    { id: 'missing', label: 'Missing' },
+                                    { id: 'added', label: `Added (${addedFranchisesCount})` },
+                                  ] as const
+                                ).map((f) => (
+                                  <button
+                                    key={f.id}
+                                    type="button"
+                                    onClick={() => {
+                                      setFranchiseSuggestionFilter(f.id);
+                                      setFranchiseSuggestionsVisibleCount(40);
+                                    }}
+                                    className={`px-2 py-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                                      franchiseSuggestionFilter === f.id
+                                        ? 'bg-[var(--bg-surface)]/90 text-[var(--text-primary)]'
+                                        : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface)]/45'
+                                    }`}
+                                  >
+                                    {f.label}
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+                          </div>
                         </div>
 
                         {isGamesTab ? (
                           <>
-                            <p className="text-xs text-[#9CA3AC]">
-                              Base and standalone games only —{' '}
-                              <span className="font-num text-[#F0F2F4]">{addedGamesCount}</span> /{' '}
-                              <span className="font-num text-[#F0F2F4]">
-                                {allSuggestions.length}
-                              </span>{' '}
-                              already in your library.
-                            </p>
-
                             {newSugOpen && (
                               <form
                                 onSubmit={handleAddCustomSuggestion}
-                                className="bg-[#111419] border border-white/[0.1] rounded-lg p-4 grid grid-cols-1 sm:grid-cols-4 gap-3 items-end"
+                                className="py-3 border-b border-[var(--border-subtle)] grid grid-cols-1 sm:grid-cols-4 gap-3 items-end"
                               >
                                 <div className="sm:col-span-2">
-                                  <label className="block text-[11px] font-medium text-[#9CA3AC] mb-1">
+                                  <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
                                     Game Title *
                                   </label>
                                   <input
@@ -5248,11 +5664,11 @@ export default function App() {
                                     value={newSugTitle}
                                     onChange={(e) => setNewSugTitle(e.target.value)}
                                     placeholder="e.g. Hades II"
-                                    className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-1.5 text-xs text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
+                                    className="w-full bg-[var(--bg-surface)]/70 border border-[var(--border-subtle)] rounded-md px-3 py-1.5 text-xs text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
                                   />
                                 </div>
                                 <div>
-                                  <label className="block text-[11px] font-medium text-[#9CA3AC] mb-1">
+                                  <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
                                     Developer *
                                   </label>
                                   <input
@@ -5261,12 +5677,12 @@ export default function App() {
                                     value={newSugDev}
                                     onChange={(e) => setNewSugDev(e.target.value)}
                                     placeholder="e.g. Supergiant Games"
-                                    className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-1.5 text-xs text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
+                                    className="w-full bg-[var(--bg-surface)]/70 border border-[var(--border-subtle)] rounded-md px-3 py-1.5 text-xs text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
                                   />
                                 </div>
                                 <div className="flex items-end gap-2">
                                   <div className="flex-1 min-w-0">
-                                    <label className="block text-[11px] font-medium text-[#9CA3AC] mb-1">
+                                    <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
                                       Year *
                                     </label>
                                     <input
@@ -5277,7 +5693,7 @@ export default function App() {
                                       value={newSugYear}
                                       onChange={(e) => setNewSugYear(e.target.value)}
                                       placeholder="2025"
-                                      className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-1.5 text-xs font-num text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
+                                      className="w-full bg-[var(--bg-surface)]/70 border border-[var(--border-subtle)] rounded-md px-3 py-1.5 text-xs font-num text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
                                     />
                                   </div>
                                   <button
@@ -5290,190 +5706,122 @@ export default function App() {
                               </form>
                             )}
 
-                            <div className="flex flex-wrap items-center justify-between gap-3">
-                              <div className="relative flex-1 min-w-[220px] max-w-md">
-                                <Search className="w-3.5 h-3.5 text-[#6E7681] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                                <input
-                                  type="text"
-                                  value={famousListQuery}
-                                  onChange={(e) => {
-                                    setFamousListQuery(e.target.value);
-                                    setSuggestionsVisibleCount(40);
-                                  }}
-                                  placeholder="Search game title, alias (e.g. GTA, BG3), developer, or year..."
-                                  className="w-full bg-[#111419] border border-white/[0.08] rounded-md pl-8 pr-3 py-1.5 text-xs text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
-                                />
-                              </div>
-
-                              <div className="flex items-center gap-1 bg-[#111419] border border-white/[0.08] rounded-md p-0.5">
-                                {(
-                                  [
-                                    { id: 'all', label: `All (${allSuggestions.length})` },
-                                    {
-                                      id: 'missing',
-                                      label: `Not Added (${allSuggestions.length - addedGamesCount})`,
-                                    },
-                                    { id: 'added', label: `In Library (${addedGamesCount})` },
-                                  ] as const
-                                ).map((f) => (
-                                  <button
-                                    key={f.id}
-                                    type="button"
-                                    onClick={() => {
-                                      setSuggestionFilter(f.id);
-                                      setSuggestionsVisibleCount(40);
-                                    }}
-                                    className={`px-2.5 py-1 rounded text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                                      suggestionFilter === f.id
-                                        ? 'bg-[#1F252F] text-[#F0F2F4]'
-                                        : 'text-[#6E7681] hover:text-[#9CA3AC]'
-                                    }`}
-                                  >
-                                    {f.label}
-                                  </button>
-                                ))}
-                              </div>
-                            </div>
-
-                            <div className="border border-white/[0.08] rounded-lg bg-[#111419] overflow-hidden">
-                              <div
-                                className={
-                                  suggestionsExpandedView ? 'max-h-none' : 'max-h-[460px] overflow-y-auto'
-                                }
-                              >
-                                <table className="w-full text-left border-collapse">
-                                  <thead className="sticky top-0 bg-[#0B0D11] border-b border-white/[0.08]">
-                                    <tr className="text-[11px] text-[#6E7681] font-medium">
-                                      <th className="py-2.5 px-4">Title</th>
-                                      <th className="py-2.5 px-4">Developer</th>
-                                      <th className="py-2.5 px-4 text-right w-20">Year</th>
-                                      <th className="py-2.5 px-4 text-right w-28" />
+                            <div className="max-h-[520px] overflow-y-auto">
+                              <table className="w-full text-left border-collapse">
+                                <thead className="sticky top-0 bg-[var(--bg-base)] border-b border-[var(--border-subtle)] z-10">
+                                  <tr className="text-[11px] text-[var(--text-muted)] font-medium">
+                                    <th className="py-2 px-2">Title</th>
+                                    <th className="py-2 px-2">Developer</th>
+                                    <th className="py-2 px-2 text-right w-20">Year</th>
+                                    <th className="py-2 px-2 text-right w-24" />
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-[var(--border-subtle)] text-xs">
+                                  {visibleGames.length === 0 ? (
+                                    <tr>
+                                      <td
+                                        colSpan={4}
+                                        className="py-10 text-center text-xs text-[var(--text-muted)]"
+                                      >
+                                        No matching games.
+                                      </td>
                                     </tr>
-                                  </thead>
-                                  <tbody className="divide-y divide-white/[0.05] text-xs">
-                                    {visibleGames.length === 0 ? (
-                                      <tr>
-                                        <td
-                                          colSpan={4}
-                                          className="py-10 text-center text-xs text-[#6E7681]"
+                                  ) : (
+                                    visibleGames.map((entry) => {
+                                      const entryKey = `${entry.title.trim().toLowerCase()}|${entry.releaseYear}`;
+                                      const isCustom = customSuggestionKeys.has(entryKey);
+                                      const inLibrary = existingTitleKeys.has(normText(entry.title));
+                                      return (
+                                        <tr
+                                          key={entryKey}
+                                          className="hover:bg-[var(--bg-surface)]/50 transition-colors"
                                         >
-                                          No matching suggested games.
-                                        </td>
-                                      </tr>
-                                    ) : (
-                                      visibleGames.map((entry) => {
-                                        const entryKey = `${entry.title.trim().toLowerCase()}|${entry.releaseYear}`;
-                                        const isCustom = customSuggestionKeys.has(entryKey);
-                                        const inLibrary = existingTitleKeys.has(normText(entry.title));
-                                        return (
-                                          <tr
-                                            key={entryKey}
-                                            className="hover:bg-[#171B22]/60 transition-colors"
-                                          >
-                                            <td className="py-2.5 px-4 text-[#F0F2F4] font-medium">
-                                              {entry.title}
-                                              {entry.aliases && entry.aliases.length > 0 && (
-                                                <span className="ml-2 text-[11px] font-normal text-[#6E7681]">
-                                                  {entry.aliases.slice(0, 2).join(', ')}
-                                                </span>
+                                          <td className="py-2.5 px-2 text-[var(--text-primary)] font-medium">
+                                            {entry.title}
+                                            {entry.aliases && entry.aliases.length > 0 && (
+                                              <span className="ml-2 text-[11px] font-normal text-[var(--text-muted)]">
+                                                {entry.aliases.slice(0, 2).join(', ')}
+                                              </span>
+                                            )}
+                                          </td>
+                                          <td className="py-2.5 px-2 text-[var(--text-secondary)]">
+                                            {entry.developer}
+                                          </td>
+                                          <td className="py-2.5 px-2 text-right font-num text-[var(--text-secondary)]">
+                                            {entry.releaseYear}
+                                          </td>
+                                          <td className="py-2.5 px-2 text-right">
+                                            <div className="inline-flex items-center gap-3">
+                                              {isCustom && (
+                                                <button
+                                                  type="button"
+                                                  onClick={() => handleDeleteCustomSuggestion(entry)}
+                                                  className="text-[11px] text-[var(--text-muted)] hover:text-[#D96B6B] cursor-pointer"
+                                                >
+                                                  Remove
+                                                </button>
                                               )}
-                                            </td>
-                                            <td className="py-2.5 px-4 text-[#9CA3AC]">
-                                              {entry.developer}
-                                            </td>
-                                            <td className="py-2.5 px-4 text-right font-num text-[#9CA3AC]">
-                                              {entry.releaseYear}
-                                            </td>
-                                            <td className="py-2.5 px-4 text-right">
-                                              <div className="inline-flex items-center gap-3">
-                                                {isCustom && (
-                                                  <button
-                                                    type="button"
-                                                    onClick={() => handleDeleteCustomSuggestion(entry)}
-                                                    className="text-[11px] text-[#6E7681] hover:text-[#D96B6B] cursor-pointer"
-                                                    title="Remove custom game suggestion"
-                                                  >
-                                                    Remove
-                                                  </button>
-                                                )}
-                                                {inLibrary ? (
-                                                  <span className="text-[11px] text-[#7AC491]">
-                                                    Added
-                                                  </span>
-                                                ) : (
-                                                  <button
-                                                    type="button"
-                                                    onClick={() => openAddFromSuggestion(entry)}
-                                                    className="text-[11px] font-medium text-[#78B9FF] hover:underline cursor-pointer whitespace-nowrap"
-                                                  >
-                                                    + Add
-                                                  </button>
-                                                )}
-                                              </div>
-                                            </td>
-                                          </tr>
-                                        );
-                                      })
-                                    )}
-                                  </tbody>
-                                </table>
-                              </div>
+                                              {inLibrary ? (
+                                                <span className="text-[11px] text-[#7AC491]">
+                                                  Added
+                                                </span>
+                                              ) : (
+                                                <button
+                                                  type="button"
+                                                  onClick={() => openAddFromSuggestion(entry)}
+                                                  className="text-[11px] font-medium text-[var(--accent)] hover:underline cursor-pointer whitespace-nowrap"
+                                                >
+                                                  + Add
+                                                </button>
+                                              )}
+                                            </div>
+                                          </td>
+                                        </tr>
+                                      );
+                                    })
+                                  )}
+                                </tbody>
+                              </table>
                             </div>
 
-                            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#6E7681]">
+                            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--border-subtle)] text-xs text-[var(--text-muted)]">
                               <span className="font-num">
-                                Showing {visibleGames.length} of {filteredGames.length}
+                                {visibleGames.length} / {filteredGames.length}
                               </span>
                               <div className="flex items-center gap-2">
                                 {hasMoreGames && (
-                                  <>
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        setSuggestionsVisibleCount((prev) => prev + 50)
-                                      }
-                                      className="px-3 py-1.5 rounded-md bg-[#171B22] hover:bg-[#1F252F] text-[#F0F2F4] border border-white/[0.08] cursor-pointer"
-                                    >
-                                      Show 50 More
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => setSuggestionsVisibleCount(filteredGames.length)}
-                                      className="px-3 py-1.5 rounded-md bg-[#171B22] hover:bg-[#1F252F] text-[#F0F2F4] border border-white/[0.08] cursor-pointer"
-                                    >
-                                      Show All ({filteredGames.length})
-                                    </button>
-                                  </>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setSuggestionsVisibleCount((prev) => prev + 50)
+                                    }
+                                    className="px-3 py-1.5 rounded-md bg-[var(--bg-surface)]/70 hover:bg-[var(--bg-hover)] text-[var(--text-primary)] border border-[var(--border-subtle)] cursor-pointer transition-colors"
+                                  >
+                                    Show 50 More
+                                  </button>
                                 )}
-                                {!hasMoreGames && filteredGames.length > 40 && (
+                                {visibleGames.length > 40 && (
                                   <button
                                     type="button"
                                     onClick={() => setSuggestionsVisibleCount(40)}
-                                    className="px-3 py-1.5 rounded-md bg-[#171B22] hover:bg-[#1F252F] text-[#9CA3AC] hover:text-[#F0F2F4] border border-white/[0.08] cursor-pointer"
+                                    className="px-3 py-1.5 rounded-md bg-[var(--bg-surface)]/70 hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-subtle)] cursor-pointer transition-colors"
                                   >
-                                    Collapse to 40
+                                    Show Less
                                   </button>
                                 )}
                               </div>
                             </div>
                           </>
-                        ) : (
+                        ) : isDlcsTab ? (
                           <>
-                            <p className="text-xs text-[#9CA3AC]">
-                              Offline DLCs, expansions, and season passes linked to their base game —{' '}
-                              <span className="font-num text-[#F0F2F4]">{addedDlcCount}</span> added ·{' '}
-                              <span className="font-num text-[#F0F2F4]">{ownedBaseDlcCount}</span> match
-                              games in your library.
-                            </p>
-
                             {newDlcSugOpen && (
                               <form
                                 onSubmit={handleAddCustomDlcSuggestion}
-                                className="bg-[#111419] border border-white/[0.1] rounded-lg p-4 grid grid-cols-1 sm:grid-cols-6 gap-3 items-end"
+                                className="py-3 border-b border-[var(--border-subtle)] grid grid-cols-1 sm:grid-cols-6 gap-3 items-end"
                               >
                                 <div className="sm:col-span-2">
-                                  <label className="block text-[11px] font-medium text-[#9CA3AC] mb-1">
-                                    DLC / Expansion Title *
+                                  <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                                    DLC Title *
                                   </label>
                                   <input
                                     type="text"
@@ -5481,11 +5829,11 @@ export default function App() {
                                     value={newDlcSugTitle}
                                     onChange={(e) => setNewDlcSugTitle(e.target.value)}
                                     placeholder="e.g. Shadow of the Erdtree"
-                                    className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-1.5 text-xs text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
+                                    className="w-full bg-[var(--bg-surface)]/70 border border-[var(--border-subtle)] rounded-md px-3 py-1.5 text-xs text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
                                   />
                                 </div>
                                 <div className="sm:col-span-2">
-                                  <label className="block text-[11px] font-medium text-[#9CA3AC] mb-1">
+                                  <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
                                     Base Game *
                                   </label>
                                   <input
@@ -5494,17 +5842,17 @@ export default function App() {
                                     value={newDlcSugParent}
                                     onChange={(e) => setNewDlcSugParent(e.target.value)}
                                     placeholder="e.g. Elden Ring"
-                                    className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-1.5 text-xs text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
+                                    className="w-full bg-[var(--bg-surface)]/70 border border-[var(--border-subtle)] rounded-md px-3 py-1.5 text-xs text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
                                   />
                                 </div>
                                 <div>
-                                  <label className="block text-[11px] font-medium text-[#9CA3AC] mb-1">
+                                  <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
                                     Type
                                   </label>
                                   <select
                                     value={newDlcSugType}
                                     onChange={(e) => setNewDlcSugType(e.target.value as DlcType)}
-                                    className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-1.5 text-xs text-[#F0F2F4] focus:outline-none focus:border-[#3B93FF]"
+                                    className="w-full bg-[var(--bg-surface)]/70 border border-[var(--border-subtle)] rounded-md px-3 py-1.5 text-xs text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
                                   >
                                     {DLC_TYPES.map((t) => (
                                       <option key={t} value={t}>
@@ -5513,38 +5861,25 @@ export default function App() {
                                     ))}
                                   </select>
                                 </div>
-                                <div>
-                                  <label className="block text-[11px] font-medium text-[#9CA3AC] mb-1">
-                                    Year *
-                                  </label>
-                                  <input
-                                    type="number"
-                                    required
-                                    min={1950}
-                                    max={2099}
-                                    value={newDlcSugYear}
-                                    onChange={(e) => setNewDlcSugYear(e.target.value)}
-                                    placeholder="2024"
-                                    className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-1.5 text-xs font-num text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
-                                  />
-                                </div>
-                                <div className="sm:col-span-5">
-                                  <label className="block text-[11px] font-medium text-[#9CA3AC] mb-1">
-                                    Developer *
-                                  </label>
-                                  <input
-                                    type="text"
-                                    required
-                                    value={newDlcSugDev}
-                                    onChange={(e) => setNewDlcSugDev(e.target.value)}
-                                    placeholder="e.g. FromSoftware"
-                                    className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-1.5 text-xs text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
-                                  />
-                                </div>
-                                <div className="flex justify-end">
+                                <div className="flex items-end gap-2">
+                                  <div className="flex-1 min-w-0">
+                                    <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                                      Year *
+                                    </label>
+                                    <input
+                                      type="number"
+                                      required
+                                      min={1950}
+                                      max={2099}
+                                      value={newDlcSugYear}
+                                      onChange={(e) => setNewDlcSugYear(e.target.value)}
+                                      placeholder="2024"
+                                      className="w-full bg-[var(--bg-surface)]/70 border border-[var(--border-subtle)] rounded-md px-3 py-1.5 text-xs font-num text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
+                                    />
+                                  </div>
                                   <button
                                     type="submit"
-                                    className="w-full px-3.5 py-1.5 rounded-md text-xs font-semibold btn-primary cursor-pointer"
+                                    className="px-3.5 py-1.5 rounded-md text-xs font-semibold btn-primary shrink-0 cursor-pointer"
                                   >
                                     Save
                                   </button>
@@ -5552,190 +5887,298 @@ export default function App() {
                               </form>
                             )}
 
-                            <div className="flex flex-wrap items-center justify-between gap-3">
-                              <div className="relative flex-1 min-w-[220px] max-w-md">
-                                <Search className="w-3.5 h-3.5 text-[#6E7681] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                                <input
-                                  type="text"
-                                  value={dlcListQuery}
-                                  onChange={(e) => {
-                                    setDlcListQuery(e.target.value);
-                                    setDlcSuggestionsVisibleCount(40);
-                                  }}
-                                  placeholder="Search DLC title, base game, type, developer, or year..."
-                                  className="w-full bg-[#111419] border border-white/[0.08] rounded-md pl-8 pr-3 py-1.5 text-xs text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
-                                />
-                              </div>
-
-                              <div className="flex items-center gap-1 bg-[#111419] border border-white/[0.08] rounded-md p-0.5">
-                                {(
-                                  [
-                                    { id: 'all', label: `All (${allDlcSuggestions.length})` },
-                                    { id: 'owned', label: `For My Games (${ownedBaseDlcCount})` },
-                                    { id: 'added', label: `Added (${addedDlcCount})` },
-                                  ] as const
-                                ).map((f) => (
-                                  <button
-                                    key={f.id}
-                                    type="button"
-                                    onClick={() => {
-                                      setDlcSuggestionFilter(f.id);
-                                      setDlcSuggestionsVisibleCount(40);
-                                    }}
-                                    className={`px-2.5 py-1 rounded text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                                      dlcSuggestionFilter === f.id
-                                        ? 'bg-[#1F252F] text-[#F0F2F4]'
-                                        : 'text-[#6E7681] hover:text-[#9CA3AC]'
-                                    }`}
-                                  >
-                                    {f.label}
-                                  </button>
-                                ))}
-                              </div>
-                            </div>
-
-                            <div className="border border-white/[0.08] rounded-lg bg-[#111419] overflow-hidden">
-                              <div
-                                className={
-                                  dlcSuggestionsExpandedView ? 'max-h-none' : 'max-h-[460px] overflow-y-auto'
-                                }
-                              >
-                                <table className="w-full text-left border-collapse">
-                                  <thead className="sticky top-0 bg-[#0B0D11] border-b border-white/[0.08]">
-                                    <tr className="text-[11px] text-[#6E7681] font-medium">
-                                      <th className="py-2.5 px-4">DLC Title</th>
-                                      <th className="py-2.5 px-4">Base Game</th>
-                                      <th className="py-2.5 px-4 w-28">Type</th>
-                                      <th className="py-2.5 px-4">Developer</th>
-                                      <th className="py-2.5 px-4 text-right w-20">Year</th>
-                                      <th className="py-2.5 px-4 text-right w-36" />
+                            <div className="max-h-[520px] overflow-y-auto">
+                              <table className="w-full text-left border-collapse">
+                                <thead className="sticky top-0 bg-[var(--bg-base)] border-b border-[var(--border-subtle)] z-10">
+                                  <tr className="text-[11px] text-[var(--text-muted)] font-medium">
+                                    <th className="py-2 px-2">DLC Title</th>
+                                    <th className="py-2 px-2">Base Game</th>
+                                    <th className="py-2 px-2 w-24">Type</th>
+                                    <th className="py-2 px-2 text-right w-16">Year</th>
+                                    <th className="py-2 px-2 text-right w-28" />
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-[var(--border-subtle)] text-xs">
+                                  {visibleDlcs.length === 0 ? (
+                                    <tr>
+                                      <td
+                                        colSpan={5}
+                                        className="py-10 text-center text-xs text-[var(--text-muted)]"
+                                      >
+                                        No matching DLCs.
+                                      </td>
                                     </tr>
-                                  </thead>
-                                  <tbody className="divide-y divide-white/[0.05] text-xs">
-                                    {visibleDlcs.length === 0 ? (
-                                      <tr>
-                                        <td
-                                          colSpan={6}
-                                          className="py-10 text-center text-xs text-[#6E7681]"
+                                  ) : (
+                                    visibleDlcs.map((entry) => {
+                                      const entryKey = `${entry.parentGame.trim().toLowerCase()}|${entry.title.trim().toLowerCase()}|${entry.releaseYear}`;
+                                      const isCustom = customDlcSuggestionKeys.has(entryKey);
+                                      const { baseGame, dlcAdded } = getDlcStatus(entry);
+                                      return (
+                                        <tr
+                                          key={entryKey}
+                                          className="hover:bg-[var(--bg-surface)]/50 transition-colors"
                                         >
-                                          No matching suggested DLCs.
-                                        </td>
-                                      </tr>
-                                    ) : (
-                                      visibleDlcs.map((entry) => {
-                                        const entryKey = `${entry.parentGame.trim().toLowerCase()}|${entry.title.trim().toLowerCase()}|${entry.releaseYear}`;
-                                        const isCustom = customDlcSuggestionKeys.has(entryKey);
-                                        const { baseGame, dlcAdded } = getDlcStatus(entry);
-                                        return (
-                                          <tr
-                                            key={entryKey}
-                                            className="hover:bg-[#171B22]/60 transition-colors"
-                                          >
-                                            <td className="py-2.5 px-4 text-[#F0F2F4] font-medium">
-                                              {entry.title}
-                                              {entry.aliases && entry.aliases.length > 0 && (
-                                                <span className="ml-2 text-[11px] font-normal text-[#6E7681]">
-                                                  {entry.aliases.slice(0, 2).join(', ')}
-                                                </span>
-                                              )}
-                                            </td>
-                                            <td className="py-2.5 px-4">
-                                              {baseGame ? (
+                                          <td className="py-2.5 px-2 text-[var(--text-primary)] font-medium">
+                                            {entry.title}
+                                            {entry.aliases && entry.aliases.length > 0 && (
+                                              <span className="ml-2 text-[11px] font-normal text-[var(--text-muted)]">
+                                                {entry.aliases.slice(0, 2).join(', ')}
+                                              </span>
+                                            )}
+                                          </td>
+                                          <td className="py-2.5 px-2">
+                                            {baseGame ? (
+                                              <button
+                                                type="button"
+                                                onClick={() => navigate('game', { gameId: baseGame.id })}
+                                                className="text-[var(--accent)] hover:underline cursor-pointer text-left"
+                                              >
+                                                {entry.parentGame}
+                                              </button>
+                                            ) : (
+                                              <span className="text-[var(--text-secondary)]">
+                                                {entry.parentGame}
+                                              </span>
+                                            )}
+                                          </td>
+                                          <td className="py-2.5 px-2 text-[var(--text-secondary)]">
+                                            {entry.type}
+                                          </td>
+                                          <td className="py-2.5 px-2 text-right font-num text-[var(--text-secondary)]">
+                                            {entry.releaseYear}
+                                          </td>
+                                          <td className="py-2.5 px-2 text-right">
+                                            <div className="inline-flex items-center gap-3">
+                                              {isCustom && (
                                                 <button
                                                   type="button"
-                                                  onClick={() => navigate('game', { gameId: baseGame.id })}
-                                                  className="text-[#78B9FF] hover:underline cursor-pointer text-left"
+                                                  onClick={() => handleDeleteCustomDlcSuggestion(entry)}
+                                                  className="text-[11px] text-[var(--text-muted)] hover:text-[#D96B6B] cursor-pointer"
                                                 >
-                                                  {entry.parentGame}
+                                                  Remove
+                                                </button>
+                                              )}
+                                              {dlcAdded ? (
+                                                <span className="text-[11px] text-[#7AC491]">
+                                                  Added
+                                                </span>
+                                              ) : baseGame ? (
+                                                <button
+                                                  type="button"
+                                                  onClick={() => void handleAddDlcFromSuggestion(entry)}
+                                                  className="text-[11px] font-medium text-[var(--accent)] hover:underline cursor-pointer whitespace-nowrap"
+                                                >
+                                                  + Add DLC
                                                 </button>
                                               ) : (
-                                                <span className="text-[#9CA3AC]">{entry.parentGame}</span>
+                                                <button
+                                                  type="button"
+                                                  onClick={() => void handleAddDlcFromSuggestion(entry)}
+                                                  className="text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:underline cursor-pointer whitespace-nowrap"
+                                                >
+                                                  + Base Game
+                                                </button>
                                               )}
-                                            </td>
-                                            <td className="py-2.5 px-4 text-[#9CA3AC]">{entry.type}</td>
-                                            <td className="py-2.5 px-4 text-[#9CA3AC]">
-                                              {entry.developer}
-                                            </td>
-                                            <td className="py-2.5 px-4 text-right font-num text-[#9CA3AC]">
-                                              {entry.releaseYear}
-                                            </td>
-                                            <td className="py-2.5 px-4 text-right">
-                                              <div className="inline-flex items-center gap-3">
-                                                {isCustom && (
-                                                  <button
-                                                    type="button"
-                                                    onClick={() => handleDeleteCustomDlcSuggestion(entry)}
-                                                    className="text-[11px] text-[#6E7681] hover:text-[#D96B6B] cursor-pointer"
-                                                    title="Remove custom DLC suggestion"
-                                                  >
-                                                    Remove
-                                                  </button>
-                                                )}
-                                                {dlcAdded ? (
-                                                  <span className="text-[11px] text-[#7AC491]">
-                                                    Added
-                                                  </span>
-                                                ) : baseGame ? (
-                                                  <button
-                                                    type="button"
-                                                    onClick={() => void handleAddDlcFromSuggestion(entry)}
-                                                    className="text-[11px] font-medium text-[#78B9FF] hover:underline cursor-pointer whitespace-nowrap"
-                                                  >
-                                                    + Add DLC
-                                                  </button>
-                                                ) : (
-                                                  <button
-                                                    type="button"
-                                                    onClick={() => void handleAddDlcFromSuggestion(entry)}
-                                                    className="text-[11px] text-[#9CA3AC] hover:text-[#F0F2F4] hover:underline cursor-pointer whitespace-nowrap"
-                                                    title={`Add ${entry.parentGame} first`}
-                                                  >
-                                                    + Base Game
-                                                  </button>
-                                                )}
-                                              </div>
-                                            </td>
-                                          </tr>
-                                        );
-                                      })
-                                    )}
-                                  </tbody>
-                                </table>
-                              </div>
+                                            </div>
+                                          </td>
+                                        </tr>
+                                      );
+                                    })
+                                  )}
+                                </tbody>
+                              </table>
                             </div>
 
-                            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#6E7681]">
+                            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--border-subtle)] text-xs text-[var(--text-muted)]">
                               <span className="font-num">
-                                Showing {visibleDlcs.length} of {filteredDlcs.length}
+                                {visibleDlcs.length} / {filteredDlcs.length}
                               </span>
                               <div className="flex items-center gap-2">
                                 {hasMoreDlcs && (
-                                  <>
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        setDlcSuggestionsVisibleCount((prev) => prev + 50)
-                                      }
-                                      className="px-3 py-1.5 rounded-md bg-[#171B22] hover:bg-[#1F252F] text-[#F0F2F4] border border-white/[0.08] cursor-pointer"
-                                    >
-                                      Show 50 More
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => setDlcSuggestionsVisibleCount(filteredDlcs.length)}
-                                      className="px-3 py-1.5 rounded-md bg-[#171B22] hover:bg-[#1F252F] text-[#F0F2F4] border border-white/[0.08] cursor-pointer"
-                                    >
-                                      Show All ({filteredDlcs.length})
-                                    </button>
-                                  </>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setDlcSuggestionsVisibleCount((prev) => prev + 50)
+                                    }
+                                    className="px-3 py-1.5 rounded-md bg-[var(--bg-surface)]/70 hover:bg-[var(--bg-hover)] text-[var(--text-primary)] border border-[var(--border-subtle)] cursor-pointer transition-colors"
+                                  >
+                                    Show 50 More
+                                  </button>
                                 )}
-                                {!hasMoreDlcs && filteredDlcs.length > 40 && (
+                                {visibleDlcs.length > 40 && (
                                   <button
                                     type="button"
                                     onClick={() => setDlcSuggestionsVisibleCount(40)}
-                                    className="px-3 py-1.5 rounded-md bg-[#171B22] hover:bg-[#1F252F] text-[#9CA3AC] hover:text-[#F0F2F4] border border-white/[0.08] cursor-pointer"
+                                    className="px-3 py-1.5 rounded-md bg-[var(--bg-surface)]/70 hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-subtle)] cursor-pointer transition-colors"
                                   >
-                                    Collapse to 40
+                                    Show Less
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          </>
+                        ) : (
+                          <>
+                            <div className="max-h-[520px] overflow-y-auto">
+                              <table className="w-full text-left border-collapse">
+                                <thead className="sticky top-0 bg-[var(--bg-base)] border-b border-[var(--border-subtle)] z-10">
+                                  <tr className="text-[11px] text-[var(--text-muted)] font-medium">
+                                    <th className="py-2 px-2">Franchise</th>
+                                    <th className="py-2 px-2 text-right w-24">Games</th>
+                                    <th className="py-2 px-2 text-right w-28">Years</th>
+                                    <th className="py-2 px-2 text-right w-28" />
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-[var(--border-subtle)] text-xs">
+                                  {visibleFranchises.length === 0 ? (
+                                    <tr>
+                                      <td
+                                        colSpan={4}
+                                        className="py-10 text-center text-xs text-[var(--text-muted)]"
+                                      >
+                                        No matching franchises.
+                                      </td>
+                                    </tr>
+                                  ) : (
+                                    visibleFranchises.map((franchise) => {
+                                      const fKey = normText(franchise.name);
+                                      const isExpanded = expandedFranchiseKey === fKey;
+                                      const { existingIp, ownedCount, allAdded } =
+                                        getFranchiseStatus(franchise);
+                                      const yearLabel =
+                                        franchise.yearFrom > 0
+                                          ? franchise.yearFrom === franchise.yearTo
+                                            ? String(franchise.yearFrom)
+                                            : `${franchise.yearFrom}–${franchise.yearTo}`
+                                          : '—';
+                                      return (
+                                        <Fragment key={fKey}>
+                                          <tr className="hover:bg-[var(--bg-surface)]/50 transition-colors">
+                                            <td className="py-2.5 px-2">
+                                              <button
+                                                type="button"
+                                                onClick={() =>
+                                                  setExpandedFranchiseKey((prev) =>
+                                                    prev === fKey ? null : fKey
+                                                  )
+                                                }
+                                                className="inline-flex items-center gap-2 text-left text-[var(--text-primary)] font-medium hover:text-[var(--accent)] transition-colors cursor-pointer"
+                                              >
+                                                {isExpanded ? (
+                                                  <ChevronDown className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
+                                                ) : (
+                                                  <ChevronRight className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
+                                                )}
+                                                <span>{franchise.name}</span>
+                                              </button>
+                                            </td>
+                                            <td className="py-2.5 px-2 text-right font-num text-[var(--text-secondary)]">
+                                              {ownedCount > 0 && ownedCount < franchise.games.length
+                                                ? `${ownedCount} / ${franchise.games.length}`
+                                                : franchise.games.length}
+                                            </td>
+                                            <td className="py-2.5 px-2 text-right font-num text-[var(--text-secondary)]">
+                                              {yearLabel}
+                                            </td>
+                                            <td className="py-2.5 px-2 text-right">
+                                              {allAdded ? (
+                                                existingIp ? (
+                                                  <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                      navigate('ip', { ipId: existingIp.id })
+                                                    }
+                                                    className="text-[11px] text-[#7AC491] hover:underline cursor-pointer whitespace-nowrap"
+                                                  >
+                                                    Added
+                                                  </button>
+                                                ) : (
+                                                  <span className="text-[11px] text-[#7AC491]">
+                                                    Added
+                                                  </span>
+                                                )
+                                              ) : (
+                                                <button
+                                                  type="button"
+                                                  onClick={() =>
+                                                    void handleAddFranchiseFromSuggestion(franchise)
+                                                  }
+                                                  className="text-[11px] font-medium text-[var(--accent)] hover:underline cursor-pointer whitespace-nowrap"
+                                                >
+                                                  {ownedCount > 0 ? '+ Add Missing' : '+ Add'}
+                                                </button>
+                                              )}
+                                            </td>
+                                          </tr>
+                                          {isExpanded && (
+                                            <tr className="bg-[var(--bg-surface)]/30">
+                                              <td colSpan={4} className="py-2 pl-8 pr-3">
+                                                <div className="divide-y divide-[var(--border-subtle)]/70">
+                                                  {franchise.games.map((g) => {
+                                                    const existingGame =
+                                                      gamesByNormalizedTitle.get(
+                                                        normText(g.title)
+                                                      );
+                                                    return (
+                                                      <div
+                                                        key={`${g.title}|${g.releaseYear}`}
+                                                        className="py-1.5 flex items-center justify-between gap-3 text-[11px]"
+                                                      >
+                                                        <span className="text-[var(--text-primary)] truncate">
+                                                          {g.title}
+                                                        </span>
+                                                        <div className="flex items-center gap-3 shrink-0">
+                                                          <span className="font-num text-[var(--text-muted)]">
+                                                            {g.releaseYear}
+                                                          </span>
+                                                          {existingGame ? (
+                                                            <span className="text-[#7AC491] w-12 text-right">
+                                                              Added
+                                                            </span>
+                                                          ) : (
+                                                            <span className="text-[var(--text-muted)] w-12 text-right">
+                                                              Missing
+                                                            </span>
+                                                          )}
+                                                        </div>
+                                                      </div>
+                                                    );
+                                                  })}
+                                                </div>
+                                              </td>
+                                            </tr>
+                                          )}
+                                        </Fragment>
+                                      );
+                                    })
+                                  )}
+                                </tbody>
+                              </table>
+                            </div>
+
+                            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--border-subtle)] text-xs text-[var(--text-muted)]">
+                              <span className="font-num">
+                                {visibleFranchises.length} / {filteredFranchises.length}
+                              </span>
+                              <div className="flex items-center gap-2">
+                                {hasMoreFranchises && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setFranchiseSuggestionsVisibleCount((prev) => prev + 50)
+                                    }
+                                    className="px-3 py-1.5 rounded-md bg-[var(--bg-surface)]/70 hover:bg-[var(--bg-hover)] text-[var(--text-primary)] border border-[var(--border-subtle)] cursor-pointer transition-colors"
+                                  >
+                                    Show 50 More
+                                  </button>
+                                )}
+                                {visibleFranchises.length > 40 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setFranchiseSuggestionsVisibleCount(40)}
+                                    className="px-3 py-1.5 rounded-md bg-[var(--bg-surface)]/70 hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-subtle)] cursor-pointer transition-colors"
+                                  >
+                                    Show Less
                                   </button>
                                 )}
                               </div>
@@ -5869,83 +6312,77 @@ export default function App() {
                       onChange={(e) => void handleImportFile(e)}
                       className="hidden"
                     />
-                    {/* Top Search Bar */}
-                    <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 pb-3 border-b border-[var(--border-subtle)]">
-                      <div className="flex items-baseline gap-2 shrink-0 sm:w-[164px]">
-                        <h1 className="text-base font-semibold text-[var(--text-primary)]">
-                          Settings
-                        </h1>
-                        <span className="text-[10px] text-[var(--text-muted)]">Local</span>
-                      </div>
-                      <div className="relative flex-1 min-w-0">
-                        <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                        <input
-                          type="text"
-                          value={settingsSearch}
-                          onChange={(e) => setSettingsSearch(e.target.value)}
-                          placeholder="Search settings..."
-                          className="w-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-md pl-8 pr-7 py-1.5 text-xs text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
-                        />
-                        {settingsSearch && (
-                          <button
-                            type="button"
-                            onClick={() => setSettingsSearch('')}
-                            aria-label="Clear settings search"
-                            className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-                          >
-                            <X className="w-3 h-3" />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Two-column Layout */}
-                    <div className="flex flex-col sm:flex-row gap-5 items-start">
-                      <nav
-                        aria-label="Settings categories"
-                        className="w-full sm:w-[164px] shrink-0 flex sm:flex-col gap-0.5 overflow-x-auto sm:overflow-visible border-b sm:border-b-0 border-[var(--border-subtle)] pb-2 sm:pb-0"
-                      >
-                        {categories.map((cat) => {
-                          const Icon = cat.icon;
-                          const active = !isSearching && settingsCategory === cat.id;
-                          return (
+                    {/* Two-column Borderless Layout */}
+                    <div className="flex flex-col sm:flex-row gap-6 items-start pt-1">
+                      <aside className="w-full sm:w-[172px] shrink-0 space-y-2.5">
+                        <div className="relative">
+                          <Search className="w-3 h-3 text-[var(--text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                          <input
+                            type="text"
+                            value={settingsSearch}
+                            onChange={(e) => setSettingsSearch(e.target.value)}
+                            placeholder="Search..."
+                            aria-label="Search settings"
+                            className="w-full bg-[var(--bg-surface)]/70 border border-[var(--border-subtle)] rounded-md pl-7 pr-6 py-1 text-[11px] text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
+                          />
+                          {settingsSearch && (
                             <button
-                              key={cat.id}
                               type="button"
-                              onClick={() => {
-                                setSettingsSearch('');
-                                setSettingsCategory(cat.id);
-                              }}
-                              className={`relative flex items-center gap-2 text-left px-2.5 py-2 text-xs rounded-md whitespace-nowrap transition-colors cursor-pointer ${
-                                active
-                                  ? 'text-[var(--text-primary)] bg-[var(--bg-surface)] font-medium'
-                                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface)]/60'
-                              }`}
+                              onClick={() => setSettingsSearch('')}
+                              aria-label="Clear settings search"
+                              className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
                             >
-                              {active && (
-                                <span className="hidden sm:block absolute left-0 top-1.5 bottom-1.5 w-[2.5px] rounded-full bg-[var(--accent)]" />
-                              )}
-                              <Icon
-                                className={`w-3.5 h-3.5 shrink-0 ${
-                                  active ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'
-                                }`}
-                              />
-                              <span>{cat.label}</span>
+                              <X className="w-3 h-3" />
                             </button>
-                          );
-                        })}
-                      </nav>
+                          )}
+                        </div>
 
-                      <div className="flex-1 min-w-0 w-full space-y-5">
+                        <nav
+                          aria-label="Settings categories"
+                          className="w-full flex sm:flex-col gap-0.5 overflow-x-auto sm:overflow-visible border-b sm:border-b-0 border-[var(--border-subtle)] pb-2 sm:pb-0"
+                        >
+                          {categories.map((cat) => {
+                            const Icon = cat.icon;
+                            const active = !isSearching && settingsCategory === cat.id;
+                            return (
+                              <button
+                                key={cat.id}
+                                type="button"
+                                onClick={() => {
+                                  setSettingsSearch('');
+                                  setSettingsCategory(cat.id);
+                                }}
+                                className={`relative flex items-center gap-2 text-left px-2.5 py-2 text-xs rounded-md whitespace-nowrap transition-colors cursor-pointer ${
+                                  active
+                                    ? 'text-[var(--text-primary)] bg-[var(--bg-surface)]/80 font-medium'
+                                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface)]/45'
+                                }`}
+                              >
+                                {active && (
+                                  <span className="hidden sm:block absolute left-0 top-1.5 bottom-1.5 w-[2.5px] rounded-full bg-[var(--accent)]" />
+                                )}
+                                <Icon
+                                  className={`w-3.5 h-3.5 shrink-0 ${
+                                    active ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'
+                                  }`}
+                                />
+                                <span>{cat.label}</span>
+                              </button>
+                            );
+                          })}
+                        </nav>
+                      </aside>
+
+                      <div className="flex-1 min-w-0 w-full divide-y divide-[var(--border-subtle)]">
                         {!anyVisible && (
-                          <div className="py-12 text-center text-xs text-[var(--text-muted)] rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+                          <div className="py-12 text-center text-xs text-[var(--text-muted)]">
                             No settings match &ldquo;{settingsSearch}&rdquo;.
                           </div>
                         )}
 
                         {/* DISPLAY */}
                         {(showDisplayMode || showDisplayGrid || showDisplayCards || showDisplayStorage) && (
-                          <div className="divide-y divide-[var(--border-subtle)] rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4">
+                          <div className="divide-y divide-[var(--border-subtle)]">
                             {showDisplayMode && (
                               <div className="py-4 space-y-4">
                                 <div className="flex flex-wrap items-center justify-between gap-3">
@@ -6225,7 +6662,7 @@ export default function App() {
 
                         {/* DATA (renamed from Backup; includes Sample Data & Clear Archive) */}
                         {(showDataExport || showDataImport || showDataSample || showDataClear) && (
-                          <div className="divide-y divide-[var(--border-subtle)] rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4">
+                          <div className="divide-y divide-[var(--border-subtle)]">
                             {showDataExport && (
                               <div className="py-3.5 flex flex-wrap items-center justify-between gap-3">
                                 <div className="min-w-0 flex-1 space-y-0.5">
@@ -6344,7 +6781,7 @@ export default function App() {
 
                         {/* CLOUD SYNC — unified Settings row layout */}
                         {showCloudSync && (
-                          <div className="divide-y divide-[var(--border-subtle)] rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4">
+                          <div className="divide-y divide-[var(--border-subtle)]">
                             {/* Header row */}
                             <div className="py-3.5 flex flex-wrap items-center justify-between gap-3">
                               <div className="min-w-0 flex-1 space-y-0.5">
@@ -6489,7 +6926,7 @@ export default function App() {
 
                         {/* MAINTENANCE */}
                         {(showMaintAudit || showMaintDupes) && (
-                          <div className="divide-y divide-[var(--border-subtle)] rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4">
+                          <div className="divide-y divide-[var(--border-subtle)]">
                             {showMaintAudit && (
                               <div className="py-3.5 space-y-2.5">
                                 <div className="space-y-0.5">
@@ -6598,7 +7035,7 @@ export default function App() {
 
                         {/* PLUGINS */}
                         {(visiblePlugins.length > 0 || showMetaAuto) && (
-                          <div className="divide-y divide-[var(--border-subtle)] rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4">
+                          <div className="divide-y divide-[var(--border-subtle)]">
                             {visiblePlugins.map((plugin) => {
                               const enabled = plugins[plugin.id];
                               return (
@@ -6663,7 +7100,7 @@ export default function App() {
 
                         {/* APIs — unified Settings list layout grouped by category */}
                         {showApisSection && (
-                          <div className="divide-y divide-[var(--border-subtle)] rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4">
+                          <div className="divide-y divide-[var(--border-subtle)]">
                             {/* Header & Filter Row */}
                             <div className="py-3.5 flex flex-wrap items-center justify-between gap-3">
                               <div className="min-w-0 flex-1 space-y-0.5">
@@ -6911,7 +7348,7 @@ export default function App() {
 
                         {/* SHORTCUTS — unified Settings row layout */}
                         {showShortcuts && (
-                          <div className="divide-y divide-[var(--border-subtle)] rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4">
+                          <div className="divide-y divide-[var(--border-subtle)]">
                             <div className="py-3.5 flex flex-wrap items-center justify-between gap-3">
                               <div className="min-w-0 flex-1 space-y-0.5">
                                 <div className="text-[13px] font-medium text-[var(--text-primary)]">
@@ -7150,7 +7587,7 @@ export default function App() {
               <CoverArt
                 title={pickedBacklogGame.title}
                 src={pickedBacklogGame.cover}
-                className="w-20 aspect-[2/3] rounded-md border border-white/[0.1] shrink-0"
+                className="w-20 aspect-[2/3] card-corner border border-white/[0.1] shrink-0"
               />
               <div className="min-w-0 space-y-1.5">
                 <div className="text-base font-semibold text-[#F0F2F4] truncate">
@@ -7520,7 +7957,7 @@ const GamePosterCard = memo(function GamePosterCard({
         }
       }}
       onContextMenu={(e) => onContextMenuGame(e, game)}
-      className={`group relative cursor-pointer select-none rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3B93FF] focus-visible:ring-offset-2 focus-visible:ring-offset-[#090B0E] ${className}`}
+      className={`group relative cursor-pointer select-none card-corner focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3B93FF] focus-visible:ring-offset-2 focus-visible:ring-offset-[#090B0E] ${className}`}
     >
       <div
         className={`relative card-corner overflow-hidden card-lift bg-[#111419] ring-1 ${
@@ -7657,7 +8094,7 @@ const GameListRow = memo(function GameListRow({
         <CoverArt
           title={game.title}
           src={game.cover}
-          className="w-8 h-[44px] rounded shrink-0"
+          className="w-8 h-[44px] card-corner-sm shrink-0"
           placeholderTextClass="text-[9px]"
         />
         <div className="min-w-0">

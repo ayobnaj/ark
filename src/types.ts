@@ -63,6 +63,14 @@ export interface DiaryEntry {
   createdAt: string;
 }
 
+export interface AchievementRecord {
+  id: string;
+  title: string;
+  description: string;
+  unlocked: boolean;
+  unlockedAt: string | null;
+}
+
 export interface PreservationInfo {
   storageLocation: string;
   condition: PhysicalCondition;
@@ -79,7 +87,6 @@ export interface TimeEstimate {
 
 export interface PluginState {
   timeEstimates: boolean;
-  metadataApis: boolean;
 }
 
 export interface CustomListRecord {
@@ -112,6 +119,7 @@ export type GameDetailTab =
   | 'overview'
   | 'sessions'
   | 'dlcs'
+  | 'achievements'
   | 'diary'
   | 'links';
 
@@ -161,6 +169,7 @@ export interface GameRecord {
   region?: string;
   language?: string;
   dlcs?: DlcRecord[];
+  achievements?: AchievementRecord[];
   diary?: DiaryEntry[];
   preservation?: PreservationInfo;
   // Optional Time Estimates plugin data (manual, local, portable)
