@@ -90,7 +90,7 @@ export function IpModal({ isOpen, ip, onClose, onSave }: IpModalProps) {
       role="dialog"
       aria-modal="true"
     >
-      <div className="w-full max-w-[540px] bg-[#1D2023] border border-white/[0.1] rounded-lg shadow-2xl overflow-hidden animate-modal-in">
+      <div className="w-full max-w-[540px] bg-[#111419] border border-white/[0.1] rounded-lg shadow-2xl overflow-hidden animate-modal-in">
         <div className="flex items-center justify-between px-5 py-4 border-b border-white/[0.08]">
           <h2 className="text-sm font-semibold text-[#F0F2F4]">
             {isEdit ? 'Edit Franchise' : 'New Franchise'}
@@ -99,7 +99,7 @@ export function IpModal({ isOpen, ip, onClose, onSave }: IpModalProps) {
             type="button"
             onClick={onClose}
             aria-label="Close"
-            className="p-1 rounded text-[#6E7681] hover:text-[#F0F2F4] hover:bg-[#2C3036] cursor-pointer"
+            className="p-1 rounded text-[#6E7681] hover:text-[#F0F2F4] hover:bg-[#1F252F] cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -122,7 +122,7 @@ export function IpModal({ isOpen, ip, onClose, onSave }: IpModalProps) {
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="e.g. The Witcher or Final Fantasy"
-              className="w-full bg-[#16181A] border border-white/[0.08] rounded-md px-3 py-2 text-sm text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#5B9BF0]"
+              className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-2 text-sm text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
             />
           </div>
 
@@ -133,7 +133,7 @@ export function IpModal({ isOpen, ip, onClose, onSave }: IpModalProps) {
               </label>
               <div className="flex items-center gap-3">
                 <div
-                  className={`w-[52px] h-[74px] rounded-md bg-[#16181A] border overflow-hidden flex items-center justify-center text-[10px] text-[#6E7681] shrink-0 ${
+                  className={`w-[52px] h-[74px] rounded-md bg-[#090B0E] border overflow-hidden flex items-center justify-center text-[10px] text-[#6E7681] shrink-0 ${
                     cover ? 'border-white/15 border-solid' : 'border-dashed border-white/15'
                   }`}
                 >
@@ -159,7 +159,7 @@ export function IpModal({ isOpen, ip, onClose, onSave }: IpModalProps) {
                   <button
                     type="button"
                     onClick={() => coverFileRef.current?.click()}
-                    className="px-3 py-1.5 rounded-md bg-[#24282C] hover:bg-[#2C3036] text-[#F0F2F4] text-xs font-medium cursor-pointer"
+                    className="px-3 py-1.5 rounded-md bg-[#171B22] hover:bg-[#1F252F] text-[#F0F2F4] text-xs font-medium cursor-pointer"
                   >
                     Upload
                   </button>
@@ -182,7 +182,7 @@ export function IpModal({ isOpen, ip, onClose, onSave }: IpModalProps) {
               </label>
               <div className="flex items-center gap-3">
                 <div
-                  className={`w-[104px] h-[58px] rounded-md bg-[#16181A] border overflow-hidden flex items-center justify-center text-[10px] text-[#6E7681] shrink-0 ${
+                  className={`w-[104px] h-[58px] rounded-md bg-[#090B0E] border overflow-hidden flex items-center justify-center text-[10px] text-[#6E7681] shrink-0 ${
                     background ? 'border-white/15 border-solid' : 'border-dashed border-white/15'
                   }`}
                 >
@@ -208,7 +208,7 @@ export function IpModal({ isOpen, ip, onClose, onSave }: IpModalProps) {
                   <button
                     type="button"
                     onClick={() => bgFileRef.current?.click()}
-                    className="px-3 py-1.5 rounded-md bg-[#24282C] hover:bg-[#2C3036] text-[#F0F2F4] text-xs font-medium cursor-pointer"
+                    className="px-3 py-1.5 rounded-md bg-[#171B22] hover:bg-[#1F252F] text-[#F0F2F4] text-xs font-medium cursor-pointer"
                   >
                     Upload
                   </button>
@@ -235,7 +235,7 @@ export function IpModal({ isOpen, ip, onClose, onSave }: IpModalProps) {
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               placeholder="Short note about this series or franchise..."
-              className="w-full bg-[#16181A] border border-white/[0.08] rounded-md px-3 py-2 text-sm text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#5B9BF0]"
+              className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-2 text-sm text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
             />
           </div>
 
@@ -243,7 +243,7 @@ export function IpModal({ isOpen, ip, onClose, onSave }: IpModalProps) {
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 rounded-md text-xs font-medium text-[#9CA3AC] hover:text-[#F0F2F4] hover:bg-[#2C3036] cursor-pointer"
+              className="px-4 py-2 rounded-md text-xs font-medium text-[#9CA3AC] hover:text-[#F0F2F4] hover:bg-[#1F252F] cursor-pointer"
             >
               Cancel
             </button>

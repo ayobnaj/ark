@@ -60,7 +60,7 @@ function createWindow(port) {
     minWidth: 900,
     minHeight: 600,
     show: false,
-    backgroundColor: '#16181A',
+    backgroundColor: '#090B0E',
     autoHideMenuBar: true,
     title: 'Game Archive',
     webPreferences: {

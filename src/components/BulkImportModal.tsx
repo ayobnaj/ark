@@ -367,7 +367,7 @@ export function BulkImportModal({
         if (e.target === e.currentTarget && !busy) onClose();
       }}
     >
-      <div className="w-full max-w-xl bg-[#1D2023] border border-white/[0.1] rounded-lg overflow-hidden shadow-2xl">
+      <div className="w-full max-w-xl bg-[#111419] border border-white/[0.1] rounded-lg overflow-hidden shadow-2xl">
         <div className="flex items-center justify-between px-5 py-4 border-b border-white/[0.08]">
           <div>
             <h2 className="text-sm font-semibold text-[#F0F2F4]">Bulk Import Games</h2>
@@ -380,7 +380,7 @@ export function BulkImportModal({
             onClick={onClose}
             disabled={busy}
             aria-label="Close"
-            className="p-1.5 rounded text-[#6E7681] hover:text-[#F0F2F4] hover:bg-[#2C3036] cursor-pointer"
+            className="p-1.5 rounded text-[#6E7681] hover:text-[#F0F2F4] hover:bg-[#1F252F] cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -432,7 +432,7 @@ export function BulkImportModal({
                 value={titlesText}
                 onChange={(e) => setTitlesText(e.target.value)}
                 placeholder={'Chrono Trigger\nHollow Knight\nDisco Elysium\nOuter Wilds'}
-                className="w-full bg-[#16181A] border border-white/[0.08] rounded-md px-3 py-2.5 text-xs text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#5B9BF0] resize-y leading-6"
+                className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-2.5 text-xs text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF] resize-y leading-6"
               />
             </div>
           ) : (
@@ -447,7 +447,7 @@ export function BulkImportModal({
               <button
                 type="button"
                 onClick={() => fileRef.current?.click()}
-                className="w-full py-6 px-4 rounded-md border border-dashed border-white/[0.15] hover:border-white/[0.3] bg-[#16181A] text-xs text-[#9CA3AC] hover:text-[#F0F2F4] flex flex-col items-center gap-2 transition-colors cursor-pointer"
+                className="w-full py-6 px-4 rounded-md border border-dashed border-white/[0.15] hover:border-white/[0.3] bg-[#090B0E] text-xs text-[#9CA3AC] hover:text-[#F0F2F4] flex flex-col items-center gap-2 transition-colors cursor-pointer"
               >
                 <Upload className="w-4 h-4" />
                 <span>{csvFilename || 'Choose a CSV file (must include a Title column)'}</span>
@@ -474,7 +474,7 @@ export function BulkImportModal({
               <select
                 value={defaultStatus}
                 onChange={(e) => setDefaultStatus(e.target.value as GameStatus)}
-                className="w-full bg-[#16181A] border border-white/[0.08] rounded-md px-3 py-2 text-xs text-[#F0F2F4]"
+                className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-2 text-xs text-[#F0F2F4]"
               >
                 {STATUS_ORDER.map((s) => (
                   <option key={s} value={s}>
@@ -490,7 +490,7 @@ export function BulkImportModal({
               <select
                 value={defaultPlatform}
                 onChange={(e) => setDefaultPlatform(e.target.value)}
-                className="w-full bg-[#16181A] border border-white/[0.08] rounded-md px-3 py-2 text-xs text-[#F0F2F4]"
+                className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-2 text-xs text-[#F0F2F4]"
               >
                 <option value="">None</option>
                 {COMMON_PLATFORMS.map((p) => (

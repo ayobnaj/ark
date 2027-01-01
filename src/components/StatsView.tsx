@@ -317,7 +317,7 @@ export function StatsView({
     }));
     const scoreBuckets = [
       { label: '9 – 10', count: 0, color: '#5FB37A' },
-      { label: '7 – 8.9', count: 0, color: '#5B9BF0' },
+      { label: '7 – 8.9', count: 0, color: '#3B93FF' },
       { label: '5 – 6.9', count: 0, color: '#D9A441' },
       { label: '0 – 4.9', count: 0, color: '#D96B6B' },
     ];
@@ -396,10 +396,10 @@ export function StatsView({
 
   const heatColor = (h: number) => {
     if (h <= 0) return 'bg-white/[0.04]';
-    if (h < 2) return 'bg-[#5B9BF0]/30';
-    if (h < 6) return 'bg-[#5B9BF0]/55';
-    if (h < 15) return 'bg-[#5B9BF0]/80';
-    return 'bg-[#5B9BF0]';
+    if (h < 2) return 'bg-[#3B93FF]/30';
+    if (h < 6) return 'bg-[#3B93FF]/55';
+    if (h < 15) return 'bg-[#3B93FF]/80';
+    return 'bg-[#3B93FF]';
   };
 
   const maxWeekdayHours = Math.max(1, ...stats.weekdayHours);
@@ -474,7 +474,7 @@ export function StatsView({
 
       {/* Time Estimates Plugin Analytics (only shown when plugin enabled) */}
       {timeEstimatesEnabled && (
-        <section className="bg-[#1D2023] border border-white/[0.08] rounded-lg p-4 space-y-3">
+        <section className="bg-[#111419] border border-white/[0.08] rounded-lg p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-xs font-semibold text-[#F0F2F4]">
               Time Estimates Summary
@@ -519,7 +519,7 @@ export function StatsView({
 
       {/* Row 2: Activity Heatmap + Day of Week */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
-        <section className="lg:col-span-2 bg-[#1D2023] border border-white/[0.08] rounded-lg p-3.5 space-y-2.5">
+        <section className="lg:col-span-2 bg-[#111419] border border-white/[0.08] rounded-lg p-3.5 space-y-2.5">
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <div>
               <h2 className="text-xs font-semibold text-[#F0F2F4]">
@@ -532,10 +532,10 @@ export function StatsView({
             <div className="flex items-center gap-1 text-[10px] text-[#6E7681]">
               <span>Less</span>
               <span className="w-2.5 h-2.5 rounded-[2px] bg-white/[0.04]" />
-              <span className="w-2.5 h-2.5 rounded-[2px] bg-[#5B9BF0]/30" />
-              <span className="w-2.5 h-2.5 rounded-[2px] bg-[#5B9BF0]/55" />
-              <span className="w-2.5 h-2.5 rounded-[2px] bg-[#5B9BF0]/80" />
-              <span className="w-2.5 h-2.5 rounded-[2px] bg-[#5B9BF0]" />
+              <span className="w-2.5 h-2.5 rounded-[2px] bg-[#3B93FF]/30" />
+              <span className="w-2.5 h-2.5 rounded-[2px] bg-[#3B93FF]/55" />
+              <span className="w-2.5 h-2.5 rounded-[2px] bg-[#3B93FF]/80" />
+              <span className="w-2.5 h-2.5 rounded-[2px] bg-[#3B93FF]" />
               <span>More</span>
             </div>
           </div>
@@ -554,7 +554,7 @@ export function StatsView({
           </div>
         </section>
 
-        <section className="bg-[#1D2023] border border-white/[0.08] rounded-lg p-3.5 space-y-2">
+        <section className="bg-[#111419] border border-white/[0.08] rounded-lg p-3.5 space-y-2">
           <h2 className="text-xs font-semibold text-[#F0F2F4]">By Day of Week</h2>
           <div className="space-y-1.5">
             {WEEKDAYS.map((day, idx) => {
@@ -563,9 +563,9 @@ export function StatsView({
               return (
                 <div key={day} className="flex items-center gap-2 text-[11px]">
                   <span className="w-7 text-[#9CA3AC] shrink-0">{day}</span>
-                  <div className="flex-1 h-1.5 rounded-full bg-[#16181A] overflow-hidden">
+                  <div className="flex-1 h-1.5 rounded-full bg-[#090B0E] overflow-hidden">
                     <div
-                      className="h-full rounded-full bg-[#5B9BF0]"
+                      className="h-full rounded-full bg-[#3B93FF]"
                       style={{ width: `${Math.min(100, Math.max(0, pct))}%` }}
                     />
                   </div>
@@ -581,7 +581,7 @@ export function StatsView({
 
       {/* Row 3: 12-Month Bar Chart + Score Histogram */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
-        <section className="lg:col-span-2 bg-[#1D2023] border border-white/[0.08] rounded-lg p-3.5">
+        <section className="lg:col-span-2 bg-[#111419] border border-white/[0.08] rounded-lg p-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
             <div>
               <h2 className="text-xs font-semibold text-[#F0F2F4]">
@@ -630,7 +630,7 @@ export function StatsView({
           </div>
         </section>
 
-        <section className="bg-[#1D2023] border border-white/[0.08] rounded-lg p-3.5 flex flex-col justify-between gap-2">
+        <section className="bg-[#111419] border border-white/[0.08] rounded-lg p-3.5 flex flex-col justify-between gap-2">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-xs font-semibold text-[#F0F2F4]">Score Histogram</h2>
             <span className="text-[11px] font-num text-[#6E7681]">
@@ -649,7 +649,7 @@ export function StatsView({
                     bin.score >= 9
                       ? '#5FB37A'
                       : bin.score >= 7
-                        ? '#5B9BF0'
+                        ? '#3B93FF'
                         : bin.score >= 5
                           ? '#D9A441'
                           : '#D96B6B';
@@ -690,7 +690,7 @@ export function StatsView({
 
       {/* Row 4: Leaderboards */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
-        <section className="bg-[#1D2023] border border-white/[0.08] rounded-lg p-3.5 space-y-2">
+        <section className="bg-[#111419] border border-white/[0.08] rounded-lg p-3.5 space-y-2">
           <h2 className="text-xs font-semibold text-[#F0F2F4]">Most Played</h2>
           {stats.mostPlayed.length === 0 ? (
             <p className="text-xs text-[#6E7681] py-3 text-center">No hours logged yet.</p>
@@ -701,7 +701,7 @@ export function StatsView({
                   key={game.id}
                   type="button"
                   onClick={() => onOpenGame?.(game.id)}
-                  className="w-full flex items-center justify-between gap-3 py-2 text-left hover:bg-[#24282C]/60 px-2 -mx-2 rounded transition-colors cursor-pointer"
+                  className="w-full flex items-center justify-between gap-3 py-2 text-left hover:bg-[#171B22]/60 px-2 -mx-2 rounded transition-colors cursor-pointer"
                 >
                   <span className="text-xs font-medium text-[#F0F2F4] truncate">
                     {game.title}
@@ -718,7 +718,7 @@ export function StatsView({
           )}
         </section>
 
-        <section className="bg-[#1D2023] border border-white/[0.08] rounded-lg p-4 space-y-2.5">
+        <section className="bg-[#111419] border border-white/[0.08] rounded-lg p-4 space-y-2.5">
           <h2 className="text-xs font-semibold text-[#F0F2F4]">Highest Rated</h2>
           {stats.highestRated.length === 0 ? (
             <p className="text-xs text-[#6E7681] py-4 text-center">No ratings yet.</p>
@@ -729,7 +729,7 @@ export function StatsView({
                   key={game.id}
                   type="button"
                   onClick={() => onOpenGame?.(game.id)}
-                  className="w-full flex items-center justify-between gap-3 py-2 text-left hover:bg-[#24282C]/60 px-2 -mx-2 rounded transition-colors cursor-pointer"
+                  className="w-full flex items-center justify-between gap-3 py-2 text-left hover:bg-[#171B22]/60 px-2 -mx-2 rounded transition-colors cursor-pointer"
                 >
                   <span className="text-xs font-medium text-[#F0F2F4] truncate">
                     {game.title}
@@ -743,7 +743,7 @@ export function StatsView({
           )}
         </section>
 
-        <section className="bg-[#1D2023] border border-white/[0.08] rounded-lg p-4 space-y-2.5">
+        <section className="bg-[#111419] border border-white/[0.08] rounded-lg p-4 space-y-2.5">
           <h2 className="text-xs font-semibold text-[#F0F2F4]">Best Value</h2>
           {stats.bestValue.length === 0 ? (
             <p className="text-xs text-[#6E7681] py-4 text-center">
@@ -756,7 +756,7 @@ export function StatsView({
                   key={game.id}
                   type="button"
                   onClick={() => onOpenGame?.(game.id)}
-                  className="w-full flex items-center justify-between gap-3 py-2 text-left hover:bg-[#24282C]/60 px-2 -mx-2 rounded transition-colors cursor-pointer"
+                  className="w-full flex items-center justify-between gap-3 py-2 text-left hover:bg-[#171B22]/60 px-2 -mx-2 rounded transition-colors cursor-pointer"
                 >
                   <span className="text-xs font-medium text-[#F0F2F4] truncate">
                     {game.title}
@@ -873,7 +873,7 @@ export function StatsView({
 
       {/* Row 6: Release Era + Catalog Completeness + Top Franchises */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
-        <section className="bg-[#1D2023] border border-white/[0.08] rounded-lg p-3.5 space-y-2.5">
+        <section className="bg-[#111419] border border-white/[0.08] rounded-lg p-3.5 space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-xs font-semibold text-[#F0F2F4]">Release Eras</h2>
             {stats.avgYear != null && (
@@ -933,7 +933,7 @@ export function StatsView({
           )}
         </section>
 
-        <section className="bg-[#1D2023] border border-white/[0.08] rounded-lg p-3.5 space-y-2">
+        <section className="bg-[#111419] border border-white/[0.08] rounded-lg p-3.5 space-y-2">
           <h2 className="text-xs font-semibold text-[#F0F2F4]">Catalog Completeness</h2>
           <div className="space-y-1.5">
             {stats.coverage.map((item) => (
@@ -942,13 +942,13 @@ export function StatsView({
                 label={item.label}
                 count={item.count}
                 pct={stats.totalGames > 0 ? (item.count / stats.totalGames) * 100 : 0}
-                color="#5B9BF0"
+                color="#3B93FF"
               />
             ))}
           </div>
         </section>
 
-        <section className="bg-[#1D2023] border border-white/[0.08] rounded-lg p-3.5 space-y-2">
+        <section className="bg-[#111419] border border-white/[0.08] rounded-lg p-3.5 space-y-2">
           <h2 className="text-xs font-semibold text-[#F0F2F4]">Top Franchises</h2>
           {stats.ipRows.length === 0 ? (
             <p className="text-xs text-[#6E7681] py-4 text-center">
@@ -961,7 +961,7 @@ export function StatsView({
                   key={ip.id}
                   type="button"
                   onClick={() => onOpenIp(ip.id)}
-                  className="w-full flex items-center justify-between gap-2 py-1.5 hover:bg-[#24282C]/60 px-1.5 -mx-1.5 rounded text-left transition-colors cursor-pointer"
+                  className="w-full flex items-center justify-between gap-2 py-1.5 hover:bg-[#171B22]/60 px-1.5 -mx-1.5 rounded text-left transition-colors cursor-pointer"
                 >
                   <div className="min-w-0">
                     <div className="text-xs font-medium text-[#F0F2F4] truncate">{ip.name}</div>
@@ -999,7 +999,7 @@ function KpiCard({
   sub?: string;
 }) {
   return (
-    <div className="bg-[#1D2023] border border-white/[0.08] rounded-lg px-3 py-2">
+    <div className="bg-[#111419] border border-white/[0.08] rounded-lg px-3 py-2">
       <div className="text-[10px] text-[#6E7681]">{label}</div>
       <div className="text-base sm:text-lg font-semibold text-[#F0F2F4] font-num">
         {value}
@@ -1019,7 +1019,7 @@ function BreakdownCard({
   children: React.ReactNode;
 }) {
   return (
-    <section className="bg-[#1D2023] border border-white/[0.08] rounded-lg p-3.5 space-y-2">
+    <section className="bg-[#111419] border border-white/[0.08] rounded-lg p-3.5 space-y-2">
       <h2 className="text-xs font-semibold text-[#F0F2F4]">{title}</h2>
       {empty ? (
         <p className="text-[11px] text-[#6E7681] py-3 text-center">No data yet.</p>
@@ -1049,7 +1049,7 @@ function BarRow({
           {formatNumber(count)} ({Math.round(pct)}%)
         </span>
       </div>
-      <div className="h-1 rounded-full bg-[#16181A] overflow-hidden">
+      <div className="h-1 rounded-full bg-[#090B0E] overflow-hidden">
         <div
           className="h-full rounded-full transition-all duration-200"
           style={{

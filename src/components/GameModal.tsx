@@ -724,7 +724,7 @@ export function GameModal({
       role="dialog"
       aria-modal="true"
     >
-      <div className="w-full max-w-[660px] max-h-[90vh] bg-[#1D2023] border border-white/[0.1] rounded-lg shadow-2xl flex flex-col overflow-hidden animate-modal-in">
+      <div className="w-full max-w-[660px] max-h-[90vh] bg-[#111419] border border-white/[0.1] rounded-lg shadow-2xl flex flex-col overflow-hidden animate-modal-in">
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-white/[0.08] shrink-0">
           <div className="flex items-center gap-3">
@@ -747,7 +747,7 @@ export function GameModal({
             type="button"
             onClick={onClose}
             aria-label="Close"
-            className="p-1 rounded text-[#6E7681] hover:text-[#F0F2F4] hover:bg-[#2C3036] transition-colors cursor-pointer"
+            className="p-1 rounded text-[#6E7681] hover:text-[#F0F2F4] hover:bg-[#1F252F] transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -824,7 +824,7 @@ export function GameModal({
                       onClick={() => void handleCompleteInfo()}
                       disabled={completingInfo || lookupLoading}
                       title="Fetch and fill missing info from free game databases (manual click only)"
-                      className="inline-flex items-center gap-1 text-[11px] font-medium text-[#7AB0F5] hover:text-[#9AC5F8] cursor-pointer disabled:opacity-50"
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-[#78B9FF] hover:text-[#9AC5F8] cursor-pointer disabled:opacity-50"
                     >
                       {completingInfo ? (
                         <Loader2 className="w-3 h-3 animate-spin" />
@@ -873,7 +873,7 @@ export function GameModal({
                     }
                   }}
                   placeholder="e.g. Elden Ring or BG3"
-                  className="w-full bg-[#16181A] border border-white/[0.08] rounded-md px-3 py-2 text-sm text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#5B9BF0]"
+                  className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-2 text-sm text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
                 />
                 {completeMessage && (
                   <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-[#9CA3AC]">
@@ -882,7 +882,7 @@ export function GameModal({
                       <button
                         type="button"
                         onClick={() => setLookupOpen(true)}
-                        className="text-[#7AB0F5] hover:underline shrink-0 cursor-pointer"
+                        className="text-[#78B9FF] hover:underline shrink-0 cursor-pointer"
                       >
                         Pick another
                       </button>
@@ -891,8 +891,8 @@ export function GameModal({
                 )}
 
                 {!isEdit && suggestionsOpen && titleSuggestions.length > 0 && (
-                  <div className="mt-2 rounded-md bg-[#16181A] border border-white/[0.1] overflow-hidden">
-                    <div className="px-3 py-1.5 flex items-center justify-between border-b border-white/[0.06] bg-[#191C1F]">
+                  <div className="mt-2 rounded-md bg-[#090B0E] border border-white/[0.1] overflow-hidden">
+                    <div className="px-3 py-1.5 flex items-center justify-between border-b border-white/[0.06] bg-[#0B0D11]">
                       <span className="text-[11px] text-[#6E7681]">
                         Offline suggestions — fills title, developer &amp; year
                       </span>
@@ -914,7 +914,7 @@ export function GameModal({
                             key={`${entry.title}-${entry.releaseYear}`}
                             type="button"
                             onClick={() => handleApplySuggestion(entry)}
-                            className="w-full text-left px-3 py-2 flex items-center justify-between gap-3 hover:bg-[#1D2023] transition-colors cursor-pointer"
+                            className="w-full text-left px-3 py-2 flex items-center justify-between gap-3 hover:bg-[#111419] transition-colors cursor-pointer"
                           >
                             <div className="min-w-0">
                               <div className="text-xs font-medium text-[#F0F2F4] truncate">
@@ -945,13 +945,13 @@ export function GameModal({
                 )}
 
                 {lookupOpen && (
-                  <div className="mt-2.5 p-3 rounded-md bg-[#16181A] border border-white/[0.1] space-y-2.5">
+                  <div className="mt-2.5 p-3 rounded-md bg-[#090B0E] border border-white/[0.1] space-y-2.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
                         <select
                           value={lookupSource}
                           onChange={(e) => setLookupSource(e.target.value)}
-                          className="bg-[#1D2023] border border-white/[0.08] rounded px-2 py-1 text-[11px] text-[#F0F2F4]"
+                          className="bg-[#111419] border border-white/[0.08] rounded px-2 py-1 text-[11px] text-[#F0F2F4]"
                         >
                           <option value="all">All connected sources</option>
                           <option value="steam">Steam / CheapShark</option>
@@ -979,7 +979,7 @@ export function GameModal({
                           type="button"
                           onClick={() => void handleLookup()}
                           disabled={lookupLoading}
-                          className="px-2.5 py-1 rounded bg-[#24282C] hover:bg-[#2C3036] text-[11px] text-[#F0F2F4] cursor-pointer disabled:opacity-50"
+                          className="px-2.5 py-1 rounded bg-[#171B22] hover:bg-[#1F252F] text-[11px] text-[#F0F2F4] cursor-pointer disabled:opacity-50"
                         >
                           {lookupLoading ? 'Searching...' : 'Search'}
                         </button>
@@ -1013,17 +1013,17 @@ export function GameModal({
                         {lookupResults.map((resItem) => (
                           <div
                             key={resItem.id}
-                            className="p-2.5 flex items-center justify-between gap-3 hover:bg-[#1D2023]"
+                            className="p-2.5 flex items-center justify-between gap-3 hover:bg-[#111419]"
                           >
                             <div className="flex items-center gap-2.5 min-w-0">
                               {resItem.cover ? (
                                 <img
                                   src={resItem.cover}
                                   alt=""
-                                  className="w-8 h-11 rounded object-cover bg-[#1D2023] shrink-0"
+                                  className="w-8 h-11 rounded object-cover bg-[#111419] shrink-0"
                                 />
                               ) : (
-                                <div className="w-8 h-11 rounded bg-[#24282C] shrink-0" />
+                                <div className="w-8 h-11 rounded bg-[#171B22] shrink-0" />
                               )}
                               <div className="min-w-0">
                                 <div className="text-xs font-medium text-[#F0F2F4] truncate">
@@ -1044,7 +1044,7 @@ export function GameModal({
                               type="button"
                               disabled={applyingId !== null}
                               onClick={() => void handleApplyLookup(resItem)}
-                              className="px-2.5 py-1 rounded text-[11px] font-medium bg-[#24282C] hover:bg-[#2C3036] text-[#F0F2F4] border border-white/[0.08] shrink-0 cursor-pointer disabled:opacity-50"
+                              className="px-2.5 py-1 rounded text-[11px] font-medium bg-[#171B22] hover:bg-[#1F252F] text-[#F0F2F4] border border-white/[0.08] shrink-0 cursor-pointer disabled:opacity-50"
                             >
                               {applyingId === resItem.id ? 'Loading...' : 'Apply'}
                             </button>
@@ -1063,7 +1063,7 @@ export function GameModal({
                   </label>
                   <div className="flex items-center gap-3">
                     <div
-                      className={`w-[52px] h-[74px] rounded-md bg-[#16181A] border overflow-hidden shrink-0 flex items-center justify-center text-[10px] text-[#6E7681] ${
+                      className={`w-[52px] h-[74px] rounded-md bg-[#090B0E] border overflow-hidden shrink-0 flex items-center justify-center text-[10px] text-[#6E7681] ${
                         cover ? 'border-white/15 border-solid' : 'border-dashed border-white/15'
                       }`}
                     >
@@ -1090,7 +1090,7 @@ export function GameModal({
                         <button
                           type="button"
                           onClick={() => coverFileRef.current?.click()}
-                          className="px-3 py-1.5 rounded-md bg-[#24282C] hover:bg-[#2C3036] text-[#F0F2F4] text-xs font-medium cursor-pointer whitespace-nowrap"
+                          className="px-3 py-1.5 rounded-md bg-[#171B22] hover:bg-[#1F252F] text-[#F0F2F4] text-xs font-medium cursor-pointer whitespace-nowrap"
                         >
                           Upload
                         </button>
@@ -1100,7 +1100,7 @@ export function GameModal({
                             disabled={busy}
                             onClick={() => void handleSaveCoverOffline()}
                             title="Embed this image locally inside your portable archive"
-                            className="text-xs text-[#7AB0F5] hover:underline cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                            className="text-xs text-[#78B9FF] hover:underline cursor-pointer disabled:opacity-50 whitespace-nowrap"
                           >
                             Save Offline
                           </button>
@@ -1127,7 +1127,7 @@ export function GameModal({
                           setCover(v.trim());
                         }}
                         placeholder="Or paste image URL"
-                        className="w-full bg-[#16181A] border border-white/[0.08] rounded-md px-2.5 py-1.5 text-xs text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#5B9BF0]"
+                        className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-2.5 py-1.5 text-xs text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
                       />
                     </div>
                   </div>
@@ -1158,7 +1158,7 @@ export function GameModal({
                   </label>
                   <div className="flex items-center gap-3">
                     <div
-                      className={`w-[104px] h-[58px] rounded-md bg-[#16181A] border overflow-hidden shrink-0 flex items-center justify-center text-[10px] text-[#6E7681] ${
+                      className={`w-[104px] h-[58px] rounded-md bg-[#090B0E] border overflow-hidden shrink-0 flex items-center justify-center text-[10px] text-[#6E7681] ${
                         background ? 'border-white/15 border-solid' : 'border-dashed border-white/15'
                       }`}
                     >
@@ -1184,7 +1184,7 @@ export function GameModal({
                       <button
                         type="button"
                         onClick={() => bgFileRef.current?.click()}
-                        className="px-3 py-1.5 rounded-md bg-[#24282C] hover:bg-[#2C3036] text-[#F0F2F4] text-xs font-medium cursor-pointer whitespace-nowrap"
+                        className="px-3 py-1.5 rounded-md bg-[#171B22] hover:bg-[#1F252F] text-[#F0F2F4] text-xs font-medium cursor-pointer whitespace-nowrap"
                       >
                         Upload
                       </button>
@@ -1210,7 +1210,7 @@ export function GameModal({
                   <select
                     value={status}
                     onChange={(e) => setStatus(e.target.value as GameStatus)}
-                    className="w-full bg-[#16181A] border border-white/[0.08] rounded-md px-3 py-2 text-sm text-[#F0F2F4] focus:outline-none focus:border-[#5B9BF0]"
+                    className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-2 text-sm text-[#F0F2F4] focus:outline-none focus:border-[#3B93FF]"
                   >
                     {STATUS_ORDER.map((s) => (
                       <option key={s} value={s}>
@@ -1226,7 +1226,7 @@ export function GameModal({
                   <select
                     value={completionType}
                     onChange={(e) => setCompletionType(e.target.value as CompletionType)}
-                    className="w-full bg-[#16181A] border border-white/[0.08] rounded-md px-3 py-2 text-sm text-[#F0F2F4] focus:outline-none focus:border-[#5B9BF0]"
+                    className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-2 text-sm text-[#F0F2F4] focus:outline-none focus:border-[#3B93FF]"
                   >
                     <option value="">Unspecified</option>
                     {COMPLETION_TYPES.map((c) => (
@@ -1248,7 +1248,7 @@ export function GameModal({
                     value={personalScore}
                     onChange={(e) => setPersonalScore(e.target.value)}
                     placeholder="—"
-                    className="w-full bg-[#16181A] border border-white/[0.08] rounded-md px-3 py-2 text-sm font-num text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#5B9BF0]"
+                    className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-2 text-sm font-num text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
                   />
                 </div>
               </div>
@@ -1264,7 +1264,7 @@ export function GameModal({
                       value={newIpName}
                       onChange={(e) => setNewIpName(e.target.value)}
                       placeholder="New franchise name..."
-                      className="flex-1 bg-[#16181A] border border-[#5B9BF0] rounded-md px-3 py-2 text-sm text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none"
+                      className="flex-1 bg-[#090B0E] border border-[#3B93FF] rounded-md px-3 py-2 text-sm text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none"
                     />
                     <button
                       type="button"
@@ -1288,7 +1288,7 @@ export function GameModal({
                         setIpId(e.target.value);
                       }
                     }}
-                    className="w-full bg-[#16181A] border border-white/[0.08] rounded-md px-3 py-2 text-sm text-[#F0F2F4] focus:outline-none focus:border-[#5B9BF0]"
+                    className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-2 text-sm text-[#F0F2F4] focus:outline-none focus:border-[#3B93FF]"
                   >
                     <option value="">None</option>
                     {sortedIps.map((ip) => (
@@ -1315,8 +1315,8 @@ export function GameModal({
                         onClick={() => togglePlatform(p)}
                         className={`px-3 py-1 rounded-md text-xs border transition-colors cursor-pointer ${
                           selected
-                            ? 'bg-[#2C3036] border-white/25 text-[#F0F2F4]'
-                            : 'bg-[#16181A] border-white/[0.08] text-[#9CA3AC] hover:text-[#F0F2F4]'
+                            ? 'bg-[#1F252F] border-white/25 text-[#F0F2F4]'
+                            : 'bg-[#090B0E] border-white/[0.08] text-[#9CA3AC] hover:text-[#F0F2F4]'
                         }`}
                       >
                         {p}
@@ -1335,7 +1335,7 @@ export function GameModal({
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
                   placeholder="Personal thoughts, memories, or archival notes..."
-                  className="w-full bg-[#16181A] border border-white/[0.08] rounded-md px-3 py-2 text-sm text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#5B9BF0] resize-y"
+                  className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-2 text-sm text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF] resize-y"
                 />
               </div>
             </>
@@ -1355,7 +1355,7 @@ export function GameModal({
                     value={releaseYear}
                     onChange={(e) => setReleaseYear(e.target.value)}
                     placeholder="e.g. 2022"
-                    className="w-full bg-[#16181A] border border-white/[0.08] rounded-md px-3 py-2 text-sm font-num text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#5B9BF0]"
+                    className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-2 text-sm font-num text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
                   />
                 </div>
                 <div className="sm:col-span-2">
@@ -1367,7 +1367,7 @@ export function GameModal({
                     value={edition}
                     onChange={(e) => setEdition(e.target.value)}
                     placeholder="e.g. Deluxe Edition, Remastered"
-                    className="w-full bg-[#16181A] border border-white/[0.08] rounded-md px-3 py-2 text-sm text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#5B9BF0]"
+                    className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-2 text-sm text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
                   />
                 </div>
               </div>
@@ -1382,7 +1382,7 @@ export function GameModal({
                     value={developer}
                     onChange={(e) => setDeveloper(e.target.value)}
                     placeholder="e.g. FromSoftware"
-                    className="w-full bg-[#16181A] border border-white/[0.08] rounded-md px-3 py-2 text-sm text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#5B9BF0]"
+                    className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-2 text-sm text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
                   />
                 </div>
                 <div>
@@ -1394,7 +1394,7 @@ export function GameModal({
                     value={publisher}
                     onChange={(e) => setPublisher(e.target.value)}
                     placeholder="e.g. Bandai Namco"
-                    className="w-full bg-[#16181A] border border-white/[0.08] rounded-md px-3 py-2 text-sm text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#5B9BF0]"
+                    className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-2 text-sm text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
                   />
                 </div>
               </div>
@@ -1407,7 +1407,7 @@ export function GameModal({
                   <select
                     value={format}
                     onChange={(e) => setFormat(e.target.value as OwnershipFormat)}
-                    className="w-full bg-[#16181A] border border-white/[0.08] rounded-md px-3 py-2 text-sm text-[#F0F2F4] focus:outline-none focus:border-[#5B9BF0]"
+                    className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-2 text-sm text-[#F0F2F4] focus:outline-none focus:border-[#3B93FF]"
                   >
                     <option value="">Unspecified</option>
                     {OWNERSHIP_FORMATS.map((f) => (
@@ -1427,7 +1427,7 @@ export function GameModal({
                     value={storefront}
                     onChange={(e) => setStorefront(e.target.value)}
                     placeholder="e.g. Steam, GOG, Physical Shelf"
-                    className="w-full bg-[#16181A] border border-white/[0.08] rounded-md px-3 py-2 text-sm text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#5B9BF0]"
+                    className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-2 text-sm text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
                   />
                   <datalist id="storefront-suggestions">
                     {COMMON_STOREFRONTS.map((s) => (
@@ -1446,7 +1446,7 @@ export function GameModal({
                     type="date"
                     value={acquiredAt}
                     onChange={(e) => setAcquiredAt(e.target.value)}
-                    className="w-full bg-[#16181A] border border-white/[0.08] rounded-md px-3 py-2 text-sm font-num text-[#F0F2F4] focus:outline-none focus:border-[#5B9BF0]"
+                    className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-2 text-sm font-num text-[#F0F2F4] focus:outline-none focus:border-[#3B93FF]"
                   />
                 </div>
                 <div>
@@ -1460,7 +1460,7 @@ export function GameModal({
                     value={pricePaid}
                     onChange={(e) => setPricePaid(e.target.value)}
                     placeholder="0.00"
-                    className="w-full bg-[#16181A] border border-white/[0.08] rounded-md px-3 py-2 text-sm font-num text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#5B9BF0]"
+                    className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-2 text-sm font-num text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
                   />
                 </div>
               </div>
@@ -1475,7 +1475,7 @@ export function GameModal({
                     value={genresText}
                     onChange={(e) => setGenresText(e.target.value)}
                     placeholder="Action, RPG, Indie"
-                    className="w-full bg-[#16181A] border border-white/[0.08] rounded-md px-3 py-2 text-sm text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#5B9BF0]"
+                    className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-2 text-sm text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
                   />
                 </div>
                 <div>
@@ -1487,7 +1487,7 @@ export function GameModal({
                     value={tagsText}
                     onChange={(e) => setTagsText(e.target.value)}
                     placeholder="Co-op, Short, Soulslike"
-                    className="w-full bg-[#16181A] border border-white/[0.08] rounded-md px-3 py-2 text-sm text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#5B9BF0]"
+                    className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-2 text-sm text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
                   />
                 </div>
               </div>
@@ -1503,7 +1503,7 @@ export function GameModal({
                     value={region}
                     onChange={(e) => setRegion(e.target.value)}
                     placeholder="Worldwide, US / NTSC, EU / PAL..."
-                    className="w-full bg-[#16181A] border border-white/[0.08] rounded-md px-3 py-2 text-sm text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#5B9BF0]"
+                    className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-2 text-sm text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
                   />
                   <datalist id="region-suggestions">
                     {COMMON_REGIONS.map((r) => (
@@ -1520,7 +1520,7 @@ export function GameModal({
                     value={language}
                     onChange={(e) => setLanguage(e.target.value)}
                     placeholder="English, Japanese, Multi..."
-                    className="w-full bg-[#16181A] border border-white/[0.08] rounded-md px-3 py-2 text-sm text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#5B9BF0]"
+                    className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-2 text-sm text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
                   />
                 </div>
               </div>
@@ -1545,7 +1545,7 @@ export function GameModal({
                         value={estMainHours}
                         onChange={(e) => setEstMainHours(e.target.value)}
                         placeholder="e.g. 20"
-                        className="w-full bg-[#16181A] border border-white/[0.08] rounded-md px-3 py-2 text-sm font-num text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#5B9BF0]"
+                        className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-2 text-sm font-num text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
                       />
                     </div>
                     <div>
@@ -1559,7 +1559,7 @@ export function GameModal({
                         value={estExtrasHours}
                         onChange={(e) => setEstExtrasHours(e.target.value)}
                         placeholder="e.g. 32"
-                        className="w-full bg-[#16181A] border border-white/[0.08] rounded-md px-3 py-2 text-sm font-num text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#5B9BF0]"
+                        className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-2 text-sm font-num text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
                       />
                     </div>
                     <div>
@@ -1573,7 +1573,7 @@ export function GameModal({
                         value={estCompHours}
                         onChange={(e) => setEstCompHours(e.target.value)}
                         placeholder="e.g. 50"
-                        className="w-full bg-[#16181A] border border-white/[0.08] rounded-md px-3 py-2 text-sm font-num text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#5B9BF0]"
+                        className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-2 text-sm font-num text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
                       />
                     </div>
                   </div>
@@ -1598,7 +1598,7 @@ export function GameModal({
                     value={storageLocation}
                     onChange={(e) => setStorageLocation(e.target.value)}
                     placeholder="e.g. HDD-02 / Shelf A-3"
-                    className="w-full bg-[#16181A] border border-white/[0.08] rounded-md px-3 py-2 text-sm text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#5B9BF0]"
+                    className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-2 text-sm text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
                   />
                 </div>
                 <div>
@@ -1608,7 +1608,7 @@ export function GameModal({
                   <select
                     value={condition}
                     onChange={(e) => setCondition(e.target.value as PhysicalCondition)}
-                    className="w-full bg-[#16181A] border border-white/[0.08] rounded-md px-3 py-2 text-sm text-[#F0F2F4] focus:outline-none focus:border-[#5B9BF0]"
+                    className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-2 text-sm text-[#F0F2F4] focus:outline-none focus:border-[#3B93FF]"
                   >
                     <option value="">Unspecified</option>
                     {PHYSICAL_CONDITIONS.map((c) => (
@@ -1630,7 +1630,7 @@ export function GameModal({
                     value={archiveVersion}
                     onChange={(e) => setArchiveVersion(e.target.value)}
                     placeholder="e.g. v1.12.3 (GOG)"
-                    className="w-full bg-[#16181A] border border-white/[0.08] rounded-md px-3 py-2 text-sm font-num text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#5B9BF0]"
+                    className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-2 text-sm font-num text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
                   />
                 </div>
                 <div>
@@ -1642,17 +1642,17 @@ export function GameModal({
                     value={serialCode}
                     onChange={(e) => setSerialCode(e.target.value)}
                     placeholder="e.g. SLUS-20946"
-                    className="w-full bg-[#16181A] border border-white/[0.08] rounded-md px-3 py-2 text-sm font-num text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#5B9BF0]"
+                    className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-2 text-sm font-num text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
                   />
                 </div>
               </div>
 
-              <label className="flex items-start gap-3 p-3.5 rounded-md border border-white/[0.08] bg-[#16181A] cursor-pointer hover:border-white/[0.15] transition-colors">
+              <label className="flex items-start gap-3 p-3.5 rounded-md border border-white/[0.08] bg-[#090B0E] cursor-pointer hover:border-white/[0.15] transition-colors">
                 <input
                   type="checkbox"
                   checked={verifiedBackup}
                   onChange={(e) => setVerifiedBackup(e.target.checked)}
-                  className="mt-0.5 accent-[#5B9BF0]"
+                  className="mt-0.5 accent-[#3B93FF]"
                 />
                 <div>
                   <div className="text-xs font-medium text-[#F0F2F4]">Backup verified</div>
@@ -1675,19 +1675,19 @@ export function GameModal({
                   value={newLinkLabel}
                   onChange={(e) => setNewLinkLabel(e.target.value)}
                   placeholder="Label (e.g. PCGamingWiki)"
-                  className="sm:col-span-2 bg-[#16181A] border border-white/[0.08] rounded-md px-3 py-2 text-xs text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#5B9BF0]"
+                  className="sm:col-span-2 bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-2 text-xs text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
                 />
                 <input
                   type="text"
                   value={newLinkUrl}
                   onChange={(e) => setNewLinkUrl(e.target.value)}
                   placeholder="https://..."
-                  className="sm:col-span-2 bg-[#16181A] border border-white/[0.08] rounded-md px-3 py-2 text-xs text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#5B9BF0]"
+                  className="sm:col-span-2 bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-2 text-xs text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
                 />
                 <button
                   type="button"
                   onClick={handleAddLink}
-                  className="inline-flex items-center justify-center gap-1 px-3 py-2 rounded-md text-xs font-medium bg-[#24282C] hover:bg-[#2C3036] text-[#F0F2F4] cursor-pointer"
+                  className="inline-flex items-center justify-center gap-1 px-3 py-2 rounded-md text-xs font-medium bg-[#171B22] hover:bg-[#1F252F] text-[#F0F2F4] cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   Add
@@ -1699,7 +1699,7 @@ export function GameModal({
                   No reference links added yet.
                 </div>
               ) : (
-                <div className="border border-white/[0.08] rounded-md divide-y divide-white/[0.06] bg-[#16181A]">
+                <div className="border border-white/[0.08] rounded-md divide-y divide-white/[0.06] bg-[#090B0E]">
                   {links.map((lk, idx) => (
                     <div
                       key={`${lk.url}-${idx}`}
@@ -1732,7 +1732,7 @@ export function GameModal({
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 rounded-md text-xs font-medium text-[#9CA3AC] hover:text-[#F0F2F4] hover:bg-[#2C3036] transition-colors cursor-pointer"
+              className="px-4 py-2 rounded-md text-xs font-medium text-[#9CA3AC] hover:text-[#F0F2F4] hover:bg-[#1F252F] transition-colors cursor-pointer"
             >
               Cancel
             </button>
@@ -1741,7 +1741,7 @@ export function GameModal({
                 type="button"
                 disabled={busy}
                 onClick={() => void submit(true)}
-                className="px-4 py-2 rounded-md text-xs font-medium bg-[#24282C] hover:bg-[#2C3036] text-[#F0F2F4] transition-colors cursor-pointer"
+                className="px-4 py-2 rounded-md text-xs font-medium bg-[#171B22] hover:bg-[#1F252F] text-[#F0F2F4] transition-colors cursor-pointer"
               >
                 Save & Add Another
               </button>

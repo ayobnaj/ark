@@ -73,7 +73,7 @@ export function CommandPalette({
       { label: 'Backlog', route: 'backlog' },
       { label: 'Compare', route: 'compare' },
       { label: 'Statistics', route: 'statistics' },
-      { label: 'Suggested Games', route: 'suggestions' },
+      { label: 'Suggestions', route: 'suggestions' },
       { label: 'Settings', route: 'settings' },
     ];
     for (const p of pages) {
@@ -160,7 +160,7 @@ export function CommandPalette({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-[520px] bg-[#1D2023] border border-white/[0.1] rounded-lg shadow-2xl overflow-hidden animate-modal-in">
+      <div className="w-full max-w-[520px] bg-[#111419] border border-white/[0.1] rounded-lg shadow-2xl overflow-hidden animate-modal-in">
         <input
           ref={inputRef}
           type="text"
@@ -204,7 +204,7 @@ export function CommandPalette({
                 onMouseEnter={() => setSelected(idx)}
                 className={`w-full flex items-center justify-between gap-3 px-3 py-1.5 rounded-md text-xs sm:text-[13px] text-left transition-colors cursor-pointer ${
                   idx === selected
-                    ? 'bg-[#2C3036] text-[#F0F2F4]'
+                    ? 'bg-[#1F252F] text-[#F0F2F4]'
                     : 'text-[#9CA3AC] hover:text-[#F0F2F4]'
                 }`}
               >
@@ -219,7 +219,7 @@ export function CommandPalette({
             ))
           )}
         </div>
-        <div className="px-3.5 py-2 border-t border-white/[0.06] bg-[#191C1F] flex items-center justify-between text-[10px] text-[#6E7681]">
+        <div className="px-3.5 py-2 border-t border-white/[0.06] bg-[#0B0D11] flex items-center justify-between text-[10px] text-[#6E7681]">
           <span>↑↓ Navigate · Enter Open</span>
           <span>Esc Close</span>
         </div>

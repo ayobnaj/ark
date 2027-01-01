@@ -54,6 +54,7 @@ import {
   IpRecord,
 } from '../types';
 import { CoverArt } from './CoverArt';
+import { type FamousDlcEntry, loadFamousDlcs } from '../lib/suggestions';
 
 interface GameDetailViewProps {
   game: GameRecord;
@@ -82,6 +83,7 @@ interface GameDetailViewProps {
   onCompleteInfo?: (game: GameRecord) => void;
   completingInfo?: boolean;
   timeEstimatesEnabled?: boolean;
+  dlcSuggestionsList?: FamousDlcEntry[];
 }
 
 const SCORE_OPTIONS = [10, 9.5, 9, 8.5, 8, 7.5, 7, 6.5, 6, 5.5, 5, 4, 3, 2, 1, 0];
@@ -117,6 +119,7 @@ export function GameDetailView({
   onCompleteInfo,
   completingInfo = false,
   timeEstimatesEnabled = false,
+  dlcSuggestionsList,
 }: GameDetailViewProps) {
   const [tab, setTab] = useState<GameDetailTab>('overview');
   const [menuOpen, setMenuOpen] = useState(false);
@@ -136,6 +139,7 @@ export function GameDetailView({
   const [dlcScore, setDlcScore] = useState('');
   const [dlcYear, setDlcYear] = useState('');
   const [dlcNotes, setDlcNotes] = useState('');
+  const [loadedDlcs, setLoadedDlcs] = useState<FamousDlcEntry[]>([]);
 
   // Diary entry inline form state
   const [diaryFormOpen, setDiaryFormOpen] = useState(false);
@@ -158,6 +162,62 @@ export function GameDetailView({
   useEffect(() => {
     setDraftNotes(game.notes || '');
   }, [game.notes]);
+
+  useEffect(() => {
+    if (tab !== 'dlcs') return;
+    if (dlcSuggestionsList && dlcSuggestionsList.length > 0) return;
+    if (loadedDlcs.length > 0) return;
+    let cancelled = false;
+    void loadFamousDlcs().then((list) => {
+      if (!cancelled && list.length > 0) setLoadedDlcs(list);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [tab, dlcSuggestionsList, loadedDlcs.length]);
+
+  const effectiveDlcCatalog =
+    dlcSuggestionsList && dlcSuggestionsList.length > 0 ? dlcSuggestionsList : loadedDlcs;
+
+  const suggestedDlcsForGame = useMemo(() => {
+    const norm = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ');
+    const target = norm(game.title);
+    const existing = new Set((game.dlcs || []).map((d) => norm(d.title)));
+    return effectiveDlcCatalog.filter((entry) => {
+      if (existing.has(norm(entry.title))) return false;
+      const parent = norm(entry.parentGame);
+      return parent === target;
+    });
+  }, [effectiveDlcCatalog, game.title, game.dlcs]);
+
+  const dlcAutocompleteMatches = useMemo(() => {
+    if (!dlcFormOpen || editingDlcId) return [];
+    const norm = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ');
+    const q = norm(dlcTitle);
+    const target = norm(game.title);
+    const existing = new Set((game.dlcs || []).map((d) => norm(d.title)));
+    if (!q) {
+      return suggestedDlcsForGame.slice(0, 6);
+    }
+    const forThisGame: FamousDlcEntry[] = [];
+    const others: FamousDlcEntry[] = [];
+    for (const entry of effectiveDlcCatalog) {
+      if (existing.has(norm(entry.title))) continue;
+      const titleHit =
+        norm(entry.title).includes(q) ||
+        (entry.aliases?.some((a) => norm(a).includes(q)) ?? false);
+      const parentHit = norm(entry.parentGame).includes(q);
+      if (!titleHit && !parentHit) continue;
+      if (norm(entry.title) === q && norm(entry.parentGame) === target) continue;
+      if (norm(entry.parentGame) === target) {
+        forThisGame.push(entry);
+      } else {
+        others.push(entry);
+      }
+      if (forThisGame.length + others.length >= 10) break;
+    }
+    return [...forThisGame, ...others].slice(0, 6);
+  }, [dlcFormOpen, editingDlcId, dlcTitle, game.title, game.dlcs, effectiveDlcCatalog, suggestedDlcsForGame]);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -429,6 +489,26 @@ export function GameDetailView({
     await onUpdateGameExtras(game.id, { dlcs: dlcs.filter((d) => d.id !== id) });
   };
 
+  const handleQuickAddSuggestedDlc = async (entry: FamousDlcEntry) => {
+    const norm = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ');
+    if (dlcs.some((d) => norm(d.title) === norm(entry.title))) return;
+    await onUpdateGameExtras(game.id, {
+      dlcs: [
+        ...dlcs,
+        {
+          id: uid(),
+          title: entry.title,
+          type: entry.type,
+          status: 'backlog',
+          hours: null,
+          score: null,
+          releaseYear: entry.releaseYear,
+          notes: '',
+        },
+      ],
+    });
+  };
+
   // Diary handlers
   const openNewDiary = () => {
     setEditingDiaryId(null);
@@ -480,8 +560,8 @@ export function GameDetailView({
 
   return (
     <div className="animate-fade-up pb-8">
-      {/* Compact Hero */}
-      <div className="relative overflow-hidden -mx-4 sm:-mx-5 -mt-4 px-4 sm:px-5 pt-2.5 pb-3.5 mb-3 border-b border-white/[0.08]">
+      {/* Full-bleed Steam / GOG Galaxy / Heroic–inspired Cinematic Showcase */}
+      <div className="hero-surface relative overflow-hidden -mx-4 sm:-mx-5 -mt-4 px-4 sm:px-8 pt-6 pb-8 mb-3">
         {heroBg && (
           <img
             src={heroBg}
@@ -489,12 +569,13 @@ export function GameDetailView({
             aria-hidden="true"
             decoding="async"
             referrerPolicy="no-referrer"
-            className="absolute inset-0 w-full h-full object-cover opacity-15 pointer-events-none"
+            className="absolute inset-0 w-full h-full object-cover opacity-42 pointer-events-none"
           />
         )}
-        <div className="absolute inset-0 bg-gradient-to-t from-[#16181A] via-[#16181A]/85 to-[#16181A]/65" />
+        <div className="hero-overlay-t absolute inset-0" />
+        <div className="hero-overlay-r absolute inset-0" />
 
-        <div className="relative max-w-[1160px] mx-auto">
+        <div className="relative max-w-[1200px] mx-auto">
           {/* Top Breadcrumb + Nav */}
           <div className="flex items-center justify-between gap-2 mb-2.5">
             <div className="flex items-center gap-1.5 text-[11px] text-[#6E7681] min-w-0">
@@ -512,7 +593,7 @@ export function GameDetailView({
                   <button
                     type="button"
                     onClick={() => onOpenIp(ip.id)}
-                    className="text-[#9CA3AC] hover:text-[#7AB0F5] transition-colors truncate max-w-[160px] cursor-pointer"
+                    className="text-[#9CA3AC] hover:text-[#78B9FF] transition-colors truncate max-w-[160px] cursor-pointer"
                   >
                     {ip.name}
                   </button>
@@ -523,16 +604,16 @@ export function GameDetailView({
             </div>
 
             {(prevGame || nextGame) && (
-              <div className="flex items-center gap-0.5 shrink-0">
+              <div className="flex items-center gap-1 shrink-0">
                 <button
                   type="button"
                   disabled={!prevGame}
                   onClick={() => prevGame && onOpenGame(prevGame.id)}
                   title={prevGame ? `Previous: ${prevGame.title} ([)` : undefined}
                   aria-label="Previous game"
-                  className="p-1 rounded text-[#9CA3AC] hover:text-[#F0F2F4] hover:bg-[#24282C] disabled:opacity-30 cursor-pointer"
+                  className="h-7 w-7 inline-flex items-center justify-center rounded-md text-[#9EA6B2] hover:text-[#F2F5F8] hover:bg-[#171B22] disabled:opacity-30 transition-colors cursor-pointer"
                 >
-                  <ChevronLeft className="w-3.5 h-3.5" />
+                  <ChevronLeft className="w-4 h-4" />
                 </button>
                 <button
                   type="button"
@@ -540,25 +621,25 @@ export function GameDetailView({
                   onClick={() => nextGame && onOpenGame(nextGame.id)}
                   title={nextGame ? `Next: ${nextGame.title} (])` : undefined}
                   aria-label="Next game"
-                  className="p-1 rounded text-[#9CA3AC] hover:text-[#F0F2F4] hover:bg-[#24282C] disabled:opacity-30 cursor-pointer"
+                  className="h-7 w-7 inline-flex items-center justify-center rounded-md text-[#9EA6B2] hover:text-[#F2F5F8] hover:bg-[#171B22] disabled:opacity-30 transition-colors cursor-pointer"
                 >
-                  <ChevronRight className="w-3.5 h-3.5" />
+                  <ChevronRight className="w-4 h-4" />
                 </button>
               </div>
             )}
           </div>
 
-          <div className="flex flex-col sm:flex-row gap-3 items-start sm:items-end">
+          <div className="flex flex-col sm:flex-row gap-5 sm:gap-6 items-start sm:items-end pt-4">
             <CoverArt
               title={game.title}
               src={game.cover}
-              className="w-[70px] sm:w-[82px] aspect-[2/3] rounded border border-white/[0.1] shrink-0"
+              className="w-[170px] h-[255px] rounded-xl ring-1 ring-white/[0.16] shadow-[0_28px_64px_-12px_rgba(0,0,0,0.9)] shrink-0"
               placeholderTextClass="text-lg"
             />
 
-            <div className="flex-1 min-w-0 space-y-1.5">
+            <div className="flex-1 min-w-0 space-y-2.5">
               <div>
-                <h1 className="text-lg sm:text-xl font-bold text-[#F0F2F4] tracking-tight break-words leading-snug">
+                <h1 className="font-display text-2xl sm:text-4xl font-bold text-white tracking-[-0.03em] break-words leading-[1.08]">
                   {game.title}
                 </h1>
                 {(game.releaseYear ||
@@ -579,7 +660,7 @@ export function GameDetailView({
                           type="button"
                           onClick={() => onFilterLibrary({ query: game.developer })}
                           title={`Filter by ${game.developer}`}
-                          className="hover:text-[#7AB0F5] hover:underline cursor-pointer"
+                          className="hover:text-[#78B9FF] hover:underline cursor-pointer"
                         >
                           {game.developer}
                         </button>
@@ -598,7 +679,7 @@ export function GameDetailView({
                                 type="button"
                                 onClick={() => onFilterLibrary({ platform })}
                                 title={`Filter by ${platform}`}
-                                className="hover:text-[#7AB0F5] hover:underline cursor-pointer"
+                                className="hover:text-[#78B9FF] hover:underline cursor-pointer"
                               >
                                 {platform}
                               </button>
@@ -624,7 +705,7 @@ export function GameDetailView({
                                 type="button"
                                 onClick={() => onFilterLibrary({ query: genre })}
                                 title={`Filter by ${genre}`}
-                                className="hover:text-[#7AB0F5] hover:underline cursor-pointer"
+                                className="hover:text-[#78B9FF] hover:underline cursor-pointer"
                               >
                                 {genre}
                               </button>
@@ -642,136 +723,57 @@ export function GameDetailView({
                 )}
               </div>
 
-              {/* Compact Quick Controls + Primary Metrics */}
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[11px] text-[#9CA3AC]">
-                <select
-                  aria-label="Game status"
-                  value={game.status}
-                  onChange={(e) =>
-                    void onUpdateGameExtras(game.id, {
-                      status: e.target.value as GameStatus,
-                    })
-                  }
-                  className={`bg-[#1D2023] border border-white/[0.08] rounded px-2 py-0.5 text-[11px] font-medium cursor-pointer focus:outline-none focus:border-[#5B9BF0] ${statusMeta.textClass}`}
-                >
-                  {STATUS_ORDER.map((s) => (
-                    <option key={s} value={s} className="text-[#F0F2F4] bg-[#1D2023]">
-                      {STATUS_META[s].label}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  aria-label="Personal score"
-                  value={game.personalScore != null ? String(game.personalScore) : ''}
-                  onChange={(e) => {
-                    const v = e.target.value;
-                    void onUpdateGameExtras(game.id, {
-                      personalScore: v === '' ? null : Number(v),
-                    });
-                  }}
-                  className="bg-[#1D2023] border border-white/[0.08] rounded px-2 py-0.5 text-[11px] font-num font-semibold text-[#F0F2F4] cursor-pointer focus:outline-none focus:border-[#5B9BF0]"
-                >
-                  <option value="">Score —</option>
-                  {SCORE_OPTIONS.map((val) => (
-                    <option key={val} value={String(val)}>
-                      {formatNumber(val, val % 1 === 0 ? 0 : 1)} / 10
-                    </option>
-                  ))}
-                </select>
+              {/* Unboxed Playtime Metrics Line */}
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#9EA6B2]">
                 <span className="font-num">
-                  <strong className="text-[#F0F2F4] font-semibold">
+                  <strong className="text-[#F2F5F8] font-semibold">
                     {formatNumber(totalHours, 1)}h
                   </strong>{' '}
                   logged
                 </span>
+                <span className="text-[#6C7480]" aria-hidden="true">·</span>
                 <span className="font-num">
-                  <strong className="text-[#F0F2F4] font-semibold">
+                  <strong className="text-[#F2F5F8] font-semibold">
                     {formatNumber(sortedExps.length)}
                   </strong>{' '}
                   {sortedExps.length === 1 ? 'session' : 'sessions'}
                 </span>
                 {costPerHour != null && (
-                  <span className="font-num">
-                    <strong className="text-[#D1D5DB] font-medium">
-                      {formatCurrency(costPerHour)}
-                    </strong>
-                    /h
-                  </span>
+                  <>
+                    <span className="text-[#6C7480]" aria-hidden="true">·</span>
+                    <span className="font-num">
+                      <strong className="text-[#D8DEE6] font-medium">
+                        {formatCurrency(costPerHour)}
+                      </strong>
+                      /h
+                    </span>
+                  </>
                 )}
               </div>
 
-              {/* Primary Actions + Overflow Menu */}
-              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+              {/* Clean Launcher Action Bar — Log Session, Favorite, and More menu */}
+              <div className="flex flex-wrap items-center gap-2 pt-1">
                 <button
                   type="button"
                   onClick={() => onLogSession(game)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs font-semibold btn-primary cursor-pointer"
+                  className="h-9 inline-flex items-center gap-1.5 px-4 rounded-lg text-xs font-semibold btn-primary cursor-pointer whitespace-nowrap"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   Log Session
                 </button>
-                {onQuickLogHour && (
-                  <button
-                    type="button"
-                    disabled={quickLogging}
-                    onClick={() => onQuickLogHour(game)}
-                    title="Quick log 1 hour for today"
-                    className={`inline-flex items-center gap-1 px-2 py-1 rounded text-xs font-num font-semibold border transition-colors cursor-pointer btn-press disabled:opacity-60 ${
-                      quickLogged
-                        ? 'bg-[#1E2E24] border-[#5FB37A]/40 text-[#7AC491]'
-                        : 'bg-[#24282C] hover:bg-[#2C3036] text-[#F0F2F4] border-white/[0.08]'
-                    }`}
-                  >
-                    {quickLogged ? (
-                      <>
-                        <Check className="w-3 h-3" />
-                        +1h
-                      </>
-                    ) : (
-                      '+1h'
-                    )}
-                  </button>
-                )}
                 <button
                   type="button"
                   onClick={() => onToggleFavorite(game)}
                   title={game.isFavorite ? 'Remove from Favorites' : 'Add to Favorites'}
                   aria-label={game.isFavorite ? 'Remove from Favorites' : 'Add to Favorites'}
-                  className={`inline-flex items-center gap-1 px-2 py-1 rounded text-xs font-medium border transition-colors cursor-pointer ${
+                  className={`h-9 w-9 inline-flex items-center justify-center rounded-lg border transition-colors cursor-pointer ${
                     game.isFavorite
-                      ? 'bg-[#2C3036] border-[#E3B864]/40 text-[#E3B864]'
-                      : 'bg-[#24282C] hover:bg-[#2C3036] border-white/[0.08] text-[#D1D5DB]'
+                      ? 'bg-[#E3B864]/15 border-[#E3B864]/40 text-[#E3B864]'
+                      : 'bg-[#171B22]/90 hover:bg-[#1F252F] border-white/[0.1] text-[#9EA6B2] hover:text-[#F2F5F8]'
                   }`}
                 >
                   <Star className={`w-3.5 h-3.5 ${game.isFavorite ? 'fill-[#E3B864]' : ''}`} />
-                  <span className="hidden sm:inline">
-                    {game.isFavorite ? 'Favorited' : 'Favorite'}
-                  </span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => onEdit(game)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs font-medium bg-[#24282C] hover:bg-[#2C3036] text-[#F0F2F4] border border-white/[0.08] transition-colors cursor-pointer"
-                >
-                  <Edit3 className="w-3 h-3" />
-                  Edit
-                </button>
-                {onCompleteInfo && missingKeyInfo && (
-                  <button
-                    type="button"
-                    disabled={completingInfo}
-                    onClick={() => onCompleteInfo(game)}
-                    title="Fetch missing cover, publisher, genres, year, and summary online"
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs font-medium bg-[#24282C] hover:bg-[#2C3036] text-[#7AB0F5] border border-white/[0.08] transition-colors cursor-pointer disabled:opacity-50"
-                  >
-                    {completingInfo ? (
-                      <Loader2 className="w-3 h-3 animate-spin" />
-                    ) : (
-                      <RefreshCw className="w-3 h-3" />
-                    )}
-                    <span>{completingInfo ? 'Completing...' : 'Complete Info'}</span>
-                  </button>
-                )}
 
                 <div ref={menuRef} className="relative">
                   <button
@@ -780,15 +782,95 @@ export function GameDetailView({
                     aria-label="More actions"
                     aria-expanded={menuOpen}
                     title="More actions"
-                    className="p-1 rounded bg-[#24282C] hover:bg-[#2C3036] text-[#9CA3AC] hover:text-[#F0F2F4] border border-white/[0.08] transition-colors cursor-pointer"
+                    className="h-9 w-9 inline-flex items-center justify-center rounded-lg bg-[#171B22]/90 hover:bg-[#1F252F] text-[#9EA6B2] hover:text-[#F2F5F8] border border-white/[0.1] transition-colors cursor-pointer"
                   >
-                    <MoreHorizontal className="w-3.5 h-3.5" />
+                    <MoreHorizontal className="w-4 h-4" />
                   </button>
                   {menuOpen && (
                     <div
                       role="menu"
-                      className="absolute left-0 sm:left-auto sm:right-0 top-full mt-1 z-30 w-40 rounded-md border border-white/[0.1] bg-[#1F2226] py-1 shadow-xl"
+                      className="absolute left-0 top-full mt-1.5 z-30 w-56 rounded-xl border border-white/[0.1] bg-[#111419]/98 backdrop-blur-xl py-1.5 shadow-2xl"
                     >
+                      {onQuickLogHour && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          disabled={quickLogging}
+                          onClick={() => {
+                            onQuickLogHour(game);
+                            setMenuOpen(false);
+                          }}
+                          className="w-full flex items-center justify-between gap-2 px-3 py-1.5 text-left text-xs text-[#D8DEE6] hover:bg-[#1F252F] hover:text-white cursor-pointer disabled:opacity-50"
+                        >
+                          <span className="inline-flex items-center gap-2">
+                            {quickLogged ? (
+                              <Check className="w-3.5 h-3.5 text-[#7AC491]" />
+                            ) : (
+                              <Plus className="w-3.5 h-3.5 text-[#9EA6B2]" />
+                            )}
+                            Quick log +1h
+                          </span>
+                          <span className="font-num text-[11px] text-[#6C7480]">Today</span>
+                        </button>
+                      )}
+
+                      <div className="px-3 py-2 space-y-2 border-y border-white/[0.07] my-1">
+                        <label className="flex items-center justify-between gap-2 text-[11px] text-[#9EA6B2]">
+                          <span>Status</span>
+                          <select
+                            aria-label="Game status"
+                            value={game.status}
+                            onChange={(e) =>
+                              void onUpdateGameExtras(game.id, {
+                                status: e.target.value as GameStatus,
+                              })
+                            }
+                            className={`h-7 bg-[#090B0E] border border-white/[0.1] rounded-md px-2 text-[11px] font-medium cursor-pointer focus:outline-none focus:border-[#3B93FF] ${statusMeta.textClass}`}
+                          >
+                            {STATUS_ORDER.map((s) => (
+                              <option key={s} value={s} className="text-[#F2F5F8] bg-[#111419]">
+                                {STATUS_META[s].label}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+
+                        <label className="flex items-center justify-between gap-2 text-[11px] text-[#9EA6B2]">
+                          <span>Score</span>
+                          <select
+                            aria-label="Personal score"
+                            value={game.personalScore != null ? String(game.personalScore) : ''}
+                            onChange={(e) => {
+                              const v = e.target.value;
+                              void onUpdateGameExtras(game.id, {
+                                personalScore: v === '' ? null : Number(v),
+                              });
+                            }}
+                            className="h-7 bg-[#090B0E] border border-white/[0.1] rounded-md px-2 text-[11px] font-num font-semibold text-[#F2F5F8] cursor-pointer focus:outline-none focus:border-[#3B93FF]"
+                          >
+                            <option value="">Score —</option>
+                            {SCORE_OPTIONS.map((val) => (
+                              <option key={val} value={String(val)}>
+                                {formatNumber(val, val % 1 === 0 ? 0 : 1)} / 10
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      </div>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setMenuOpen(false);
+                          onEdit(game);
+                        }}
+                        className="w-full flex items-center gap-2 px-3 py-1.5 text-left text-xs text-[#D8DEE6] hover:bg-[#1F252F] hover:text-white cursor-pointer"
+                      >
+                        <Edit3 className="w-3.5 h-3.5 text-[#9EA6B2]" />
+                        Edit game
+                      </button>
+
                       {onCompleteInfo && (
                         <button
                           type="button"
@@ -798,9 +880,13 @@ export function GameDetailView({
                             setMenuOpen(false);
                             onCompleteInfo(game);
                           }}
-                          className="w-full flex items-center gap-2 px-3 py-1.5 text-left text-xs text-[#D1D5DB] hover:bg-[#2C3036] hover:text-[#F0F2F4] cursor-pointer disabled:opacity-50"
+                          className="w-full flex items-center gap-2 px-3 py-1.5 text-left text-xs text-[#D8DEE6] hover:bg-[#1F252F] hover:text-white cursor-pointer disabled:opacity-50"
                         >
-                          <RefreshCw className={`w-3.5 h-3.5 text-[#7AB0F5] ${completingInfo ? 'animate-spin' : ''}`} />
+                          {completingInfo ? (
+                            <Loader2 className="w-3.5 h-3.5 text-[#78B9FF] animate-spin" />
+                          ) : (
+                            <RefreshCw className="w-3.5 h-3.5 text-[#78B9FF]" />
+                          )}
                           {completingInfo ? 'Completing...' : 'Complete info'}
                         </button>
                       )}
@@ -808,9 +894,9 @@ export function GameDetailView({
                         type="button"
                         role="menuitem"
                         onClick={handleCopySummary}
-                        className="w-full flex items-center gap-2 px-3 py-1.5 text-left text-xs text-[#D1D5DB] hover:bg-[#2C3036] hover:text-[#F0F2F4] cursor-pointer"
+                        className="w-full flex items-center gap-2 px-3 py-1.5 text-left text-xs text-[#D8DEE6] hover:bg-[#1F252F] hover:text-white cursor-pointer"
                       >
-                        <Copy className="w-3.5 h-3.5 text-[#9CA3AC]" />
+                        <Copy className="w-3.5 h-3.5 text-[#9EA6B2]" />
                         Copy summary
                       </button>
                       <button
@@ -820,9 +906,9 @@ export function GameDetailView({
                           setMenuOpen(false);
                           onDuplicate(game);
                         }}
-                        className="w-full flex items-center gap-2 px-3 py-1.5 text-left text-xs text-[#D1D5DB] hover:bg-[#2C3036] hover:text-[#F0F2F4] cursor-pointer"
+                        className="w-full flex items-center gap-2 px-3 py-1.5 text-left text-xs text-[#D8DEE6] hover:bg-[#1F252F] hover:text-white cursor-pointer"
                       >
-                        <Plus className="w-3.5 h-3.5 text-[#9CA3AC]" />
+                        <Plus className="w-3.5 h-3.5 text-[#9EA6B2]" />
                         Duplicate
                       </button>
                       <div className="my-1 border-t border-white/[0.07]" />
@@ -882,7 +968,7 @@ export function GameDetailView({
                   </span>
                 )}
                 {active && (
-                  <span className="absolute left-0 right-0 bottom-0 h-[1.5px] bg-[#5B9BF0]" />
+                  <span className="absolute left-0 right-0 bottom-0 h-[1.5px] bg-[#3B93FF]" />
                 )}
               </button>
             );
@@ -894,7 +980,7 @@ export function GameDetailView({
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
             <div className="lg:col-span-8 space-y-3">
               {/* Personal Notes */}
-              <section className="border border-white/[0.08] rounded-md bg-[#1D2023] p-3">
+              <section className="border border-white/[0.08] rounded-md bg-[#111419] p-3">
                 {editingNotes ? (
                   <div className="space-y-2">
                     <div className="flex items-center justify-between">
@@ -938,7 +1024,7 @@ export function GameDetailView({
                         }
                       }}
                       placeholder="Thoughts, favorite moments, build notes..."
-                      className="w-full bg-[#16181A] border border-white/[0.08] rounded px-2.5 py-2 text-xs text-[#F0F2F4] placeholder-[#6E7681] leading-5 focus:outline-none focus:border-[#5B9BF0] resize-y"
+                      className="w-full bg-[#090B0E] border border-white/[0.08] rounded px-2.5 py-2 text-xs text-[#F0F2F4] placeholder-[#6E7681] leading-5 focus:outline-none focus:border-[#3B93FF] resize-y"
                     />
                     <div className="text-[10px] text-[#6E7681]">
                       Ctrl+Enter to save · Esc to cancel
@@ -989,19 +1075,19 @@ export function GameDetailView({
                 </div>
 
                 {sortedExps.length === 0 ? (
-                  <div className="px-3 py-2.5 border border-white/[0.08] rounded-md bg-[#1D2023] flex items-center justify-between gap-2">
+                  <div className="px-3 py-2.5 border border-white/[0.08] rounded-md bg-[#111419] flex items-center justify-between gap-2">
                     <span className="text-xs text-[#6E7681]">No sessions logged yet.</span>
                     <button
                       type="button"
                       onClick={() => onLogSession(game)}
-                      className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium bg-[#24282C] hover:bg-[#2C3036] text-[#F0F2F4] cursor-pointer"
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium bg-[#171B22] hover:bg-[#1F252F] text-[#F0F2F4] cursor-pointer"
                     >
                       <Plus className="w-3 h-3" />
                       Log
                     </button>
                   </div>
                 ) : (
-                  <div className="border border-white/[0.08] rounded-md bg-[#1D2023] divide-y divide-white/[0.06]">
+                  <div className="border border-white/[0.08] rounded-md bg-[#111419] divide-y divide-white/[0.06]">
                     {sortedExps.slice(0, 3).map((exp) => (
                       <SessionRow
                         key={exp.id}
@@ -1018,7 +1104,7 @@ export function GameDetailView({
               {(dlcs.length > 0 || sortedDiary.length > 0) && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   {dlcs.length > 0 && (
-                    <section className="border border-white/[0.08] rounded-md bg-[#1D2023] p-3 space-y-1.5">
+                    <section className="border border-white/[0.08] rounded-md bg-[#111419] p-3 space-y-1.5">
                       <div className="flex items-center justify-between">
                         <h3 className="text-[11px] font-semibold text-[#F0F2F4]">
                           DLCs &amp; Expansions
@@ -1050,7 +1136,7 @@ export function GameDetailView({
                   )}
 
                   {sortedDiary.length > 0 && (
-                    <section className="border border-white/[0.08] rounded-md bg-[#1D2023] p-3 space-y-1.5">
+                    <section className="border border-white/[0.08] rounded-md bg-[#111419] p-3 space-y-1.5">
                       <div className="flex items-center justify-between">
                         <h3 className="text-[11px] font-semibold text-[#F0F2F4]">
                           Latest Diary
@@ -1087,7 +1173,7 @@ export function GameDetailView({
 
             {/* Compact Right Rail */}
             <aside className="lg:col-span-4 space-y-3">
-              <div className="border border-white/[0.08] rounded-md bg-[#1D2023] p-3 space-y-2">
+              <div className="border border-white/[0.08] rounded-md bg-[#111419] p-3 space-y-2">
                 <div className="flex items-center justify-between pb-1.5 border-b border-white/[0.06]">
                   <h2 className="text-[11px] font-semibold text-[#F0F2F4]">
                     Catalog Details
@@ -1125,7 +1211,7 @@ export function GameDetailView({
               </div>
 
               {hasTimeEstimates && game.timeEstimate && (
-                <div className="border border-white/[0.08] rounded-md bg-[#1D2023] p-3 space-y-2">
+                <div className="border border-white/[0.08] rounded-md bg-[#111419] p-3 space-y-2">
                   <h2 className="text-[11px] font-semibold text-[#F0F2F4] pb-1 border-b border-white/[0.06]">
                     Time Estimates
                   </h2>
@@ -1163,9 +1249,9 @@ export function GameDetailView({
                           <span>Progress vs est.</span>
                           <span className="text-[#D1D5DB]">{pct}%</span>
                         </div>
-                        <div className="h-1 rounded-full bg-[#16181A] overflow-hidden">
+                        <div className="h-1 rounded-full bg-[#090B0E] overflow-hidden">
                           <div
-                            className="h-full rounded-full bg-[#5B9BF0] transition-all duration-200"
+                            className="h-full rounded-full bg-[#3B93FF] transition-all duration-200"
                             style={{ width: `${pct}%` }}
                           />
                         </div>
@@ -1176,7 +1262,7 @@ export function GameDetailView({
               )}
 
               {hasPreservation && (
-                <div className="border border-white/[0.08] rounded-md bg-[#1D2023] p-3 space-y-1.5">
+                <div className="border border-white/[0.08] rounded-md bg-[#111419] p-3 space-y-1.5">
                   <h2 className="text-[11px] font-semibold text-[#F0F2F4] inline-flex items-center gap-1.5 pb-1 border-b border-white/[0.06] w-full">
                     <FolderArchive className="w-3 h-3 text-[#9CA3AC]" />
                     Preservation
@@ -1203,7 +1289,7 @@ export function GameDetailView({
               )}
 
               {customLists.length > 0 && (
-                <div className="border border-white/[0.08] rounded-md bg-[#1D2023] p-3 space-y-2">
+                <div className="border border-white/[0.08] rounded-md bg-[#111419] p-3 space-y-2">
                   <div className="flex items-center justify-between pb-1 border-b border-white/[0.06]">
                     <h2 className="text-[11px] font-semibold text-[#F0F2F4]">
                       Collections
@@ -1224,11 +1310,11 @@ export function GameDetailView({
                           onClick={() => onToggleListMembership(lst.id, game.id)}
                           className={`inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] border transition-colors cursor-pointer btn-press ${
                             inList
-                              ? 'bg-[#2C3036] border-[#5B9BF0]/40 text-[#F0F2F4]'
-                              : 'bg-[#16181A] border-white/[0.08] text-[#9CA3AC] hover:text-[#F0F2F4] hover:border-white/[0.16]'
+                              ? 'bg-[#1F252F] border-[#3B93FF]/40 text-[#F0F2F4]'
+                              : 'bg-[#090B0E] border-white/[0.08] text-[#9CA3AC] hover:text-[#F0F2F4] hover:border-white/[0.16]'
                           }`}
                         >
-                          {inList && <Check className="w-3 h-3 text-[#7AB0F5] shrink-0" />}
+                          {inList && <Check className="w-3 h-3 text-[#78B9FF] shrink-0" />}
                           <span className="truncate max-w-[160px]">{lst.name}</span>
                         </button>
                       );
@@ -1262,11 +1348,11 @@ export function GameDetailView({
             </div>
 
             {sortedExps.length === 0 ? (
-              <div className="border border-white/[0.08] rounded-md bg-[#1D2023] py-8 text-center text-xs text-[#6E7681]">
+              <div className="border border-white/[0.08] rounded-md bg-[#111419] py-8 text-center text-xs text-[#6E7681]">
                 No sessions logged yet.
               </div>
             ) : (
-              <div className="border border-white/[0.08] rounded-md bg-[#1D2023] divide-y divide-white/[0.06]">
+              <div className="border border-white/[0.08] rounded-md bg-[#111419] divide-y divide-white/[0.06]">
                 {sortedExps.map((exp) => (
                   <SessionRow
                     key={exp.id}
@@ -1299,6 +1385,30 @@ export function GameDetailView({
               )}
             </div>
 
+            {!dlcFormOpen && suggestedDlcsForGame.length > 0 && (
+              <div className="border border-white/[0.08] rounded-md bg-[#111419]/80 px-3 py-2.5 space-y-2">
+                <div className="text-[11px] font-medium text-[#9CA3AC]">
+                  Suggested DLCs for {game.title}
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {suggestedDlcsForGame.map((entry) => (
+                    <button
+                      key={`${entry.parentGame}|${entry.title}|${entry.releaseYear}`}
+                      type="button"
+                      onClick={() => void handleQuickAddSuggestedDlc(entry)}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-[#171B22] hover:bg-[#1F252F] border border-white/[0.08] hover:border-[#3B93FF]/50 text-[11px] text-[#F0F2F4] transition-colors cursor-pointer"
+                    >
+                      <Plus className="w-3 h-3 text-[#78B9FF]" />
+                      <span>{entry.title}</span>
+                      <span className="text-[#6E7681] font-num">
+                        {entry.type} · {entry.releaseYear}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {dlcFormOpen && (
               <form
                 onSubmit={(e) => void handleSaveDlc(e)}
@@ -1312,13 +1422,13 @@ export function GameDetailView({
                     e.currentTarget.requestSubmit();
                   }
                 }}
-                className="border border-white/[0.1] rounded-md bg-[#1D2023] p-3.5 space-y-3"
+                className="border border-white/[0.1] rounded-md bg-[#111419] p-3.5 space-y-3"
               >
                 <div className="text-xs font-semibold text-[#F0F2F4]">
                   {editingDlcId ? 'Edit DLC' : 'New DLC'}
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                  <div className="sm:col-span-2">
+                  <div className="sm:col-span-2 relative">
                     <label className="block text-[10px] text-[#9CA3AC] mb-1">Title *</label>
                     <input
                       type="text"
@@ -1327,15 +1437,44 @@ export function GameDetailView({
                       value={dlcTitle}
                       onChange={(e) => setDlcTitle(e.target.value)}
                       placeholder="e.g. Shadow of the Erdtree"
-                      className="w-full bg-[#16181A] border border-white/[0.08] rounded px-2.5 py-1.5 text-xs text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#5B9BF0]"
+                      className="w-full bg-[#090B0E] border border-white/[0.08] rounded px-2.5 py-1.5 text-xs text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
                     />
+                    {dlcAutocompleteMatches.length > 0 && (
+                      <div className="mt-1.5 border border-white/[0.08] rounded bg-[#0B0D11] divide-y divide-white/[0.05] overflow-hidden">
+                        {dlcAutocompleteMatches.map((entry) => (
+                          <button
+                            key={`${entry.parentGame}|${entry.title}|${entry.releaseYear}`}
+                            type="button"
+                            onClick={() => {
+                              setDlcTitle(entry.title);
+                              setDlcType(entry.type);
+                              setDlcYear(String(entry.releaseYear));
+                            }}
+                            className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 text-left text-[11px] hover:bg-[#171B22] transition-colors cursor-pointer"
+                          >
+                            <span className="text-[#F0F2F4] font-medium truncate">
+                              {entry.title}
+                              {entry.parentGame.trim().toLowerCase() !==
+                                game.title.trim().toLowerCase() && (
+                                <span className="ml-1.5 font-normal text-[#6E7681]">
+                                  ({entry.parentGame})
+                                </span>
+                              )}
+                            </span>
+                            <span className="text-[#6E7681] font-num shrink-0">
+                              {entry.type} · {entry.releaseYear}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
                   <div>
                     <label className="block text-[10px] text-[#9CA3AC] mb-1">Type</label>
                     <select
                       value={dlcType}
                       onChange={(e) => setDlcType(e.target.value as DlcType)}
-                      className="w-full bg-[#16181A] border border-white/[0.08] rounded px-2.5 py-1.5 text-xs text-[#F0F2F4] focus:outline-none focus:border-[#5B9BF0]"
+                      className="w-full bg-[#090B0E] border border-white/[0.08] rounded px-2.5 py-1.5 text-xs text-[#F0F2F4] focus:outline-none focus:border-[#3B93FF]"
                     >
                       {DLC_TYPES.map((t) => (
                         <option key={t} value={t}>
@@ -1351,7 +1490,7 @@ export function GameDetailView({
                     <select
                       value={dlcStatus}
                       onChange={(e) => setDlcStatus(e.target.value as GameStatus)}
-                      className="w-full bg-[#16181A] border border-white/[0.08] rounded px-2.5 py-1.5 text-xs text-[#F0F2F4] focus:outline-none focus:border-[#5B9BF0]"
+                      className="w-full bg-[#090B0E] border border-white/[0.08] rounded px-2.5 py-1.5 text-xs text-[#F0F2F4] focus:outline-none focus:border-[#3B93FF]"
                     >
                       {STATUS_ORDER.map((s) => (
                         <option key={s} value={s}>
@@ -1369,7 +1508,7 @@ export function GameDetailView({
                       value={dlcHours}
                       onChange={(e) => setDlcHours(e.target.value)}
                       placeholder="0"
-                      className="w-full bg-[#16181A] border border-white/[0.08] rounded px-2.5 py-1.5 text-xs font-num text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#5B9BF0]"
+                      className="w-full bg-[#090B0E] border border-white/[0.08] rounded px-2.5 py-1.5 text-xs font-num text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
                     />
                   </div>
                   <div>
@@ -1384,7 +1523,7 @@ export function GameDetailView({
                       value={dlcScore}
                       onChange={(e) => setDlcScore(e.target.value)}
                       placeholder="—"
-                      className="w-full bg-[#16181A] border border-white/[0.08] rounded px-2.5 py-1.5 text-xs font-num text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#5B9BF0]"
+                      className="w-full bg-[#090B0E] border border-white/[0.08] rounded px-2.5 py-1.5 text-xs font-num text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
                     />
                   </div>
                   <div>
@@ -1396,7 +1535,7 @@ export function GameDetailView({
                       value={dlcYear}
                       onChange={(e) => setDlcYear(e.target.value)}
                       placeholder="2024"
-                      className="w-full bg-[#16181A] border border-white/[0.08] rounded px-2.5 py-1.5 text-xs font-num text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#5B9BF0]"
+                      className="w-full bg-[#090B0E] border border-white/[0.08] rounded px-2.5 py-1.5 text-xs font-num text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
                     />
                   </div>
                 </div>
@@ -1407,7 +1546,7 @@ export function GameDetailView({
                     value={dlcNotes}
                     onChange={(e) => setDlcNotes(e.target.value)}
                     placeholder="Optional notes..."
-                    className="w-full bg-[#16181A] border border-white/[0.08] rounded px-2.5 py-1.5 text-xs text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#5B9BF0] resize-y"
+                    className="w-full bg-[#090B0E] border border-white/[0.08] rounded px-2.5 py-1.5 text-xs text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF] resize-y"
                   />
                 </div>
                 <div className="flex items-center justify-between gap-2">
@@ -1421,7 +1560,7 @@ export function GameDetailView({
                         setDlcFormOpen(false);
                         setEditingDlcId(null);
                       }}
-                      className="px-3 py-1 rounded text-xs text-[#9CA3AC] hover:text-[#F0F2F4] hover:bg-[#2C3036] cursor-pointer"
+                      className="px-3 py-1 rounded text-xs text-[#9CA3AC] hover:text-[#F0F2F4] hover:bg-[#1F252F] cursor-pointer"
                     >
                       Cancel
                     </button>
@@ -1437,11 +1576,11 @@ export function GameDetailView({
             )}
 
             {dlcs.length === 0 ? (
-              <div className="border border-white/[0.08] rounded-md bg-[#1D2023] py-8 text-center text-xs text-[#6E7681]">
+              <div className="border border-white/[0.08] rounded-md bg-[#111419] py-8 text-center text-xs text-[#6E7681]">
                 No DLCs or expansions added yet.
               </div>
             ) : (
-              <div className="border border-white/[0.08] rounded-md bg-[#1D2023] divide-y divide-white/[0.06]">
+              <div className="border border-white/[0.08] rounded-md bg-[#111419] divide-y divide-white/[0.06]">
                 {dlcs.map((dlc) => (
                   <div
                     key={dlc.id}
@@ -1478,7 +1617,7 @@ export function GameDetailView({
                         onClick={() => openEditDlc(dlc)}
                         title="Edit DLC"
                         aria-label="Edit DLC"
-                        className="p-1 rounded text-[#6E7681] hover:text-[#F0F2F4] hover:bg-[#2C3036] cursor-pointer"
+                        className="p-1 rounded text-[#6E7681] hover:text-[#F0F2F4] hover:bg-[#1F252F] cursor-pointer"
                       >
                         <Edit3 className="w-3.5 h-3.5" />
                       </button>
@@ -1502,7 +1641,7 @@ export function GameDetailView({
         {/* Diary & Notes Tab */}
         {tab === 'diary' && (
           <div className="space-y-4 max-w-3xl">
-            <div className="border border-white/[0.08] rounded-md bg-[#1D2023] p-3 space-y-2">
+            <div className="border border-white/[0.08] rounded-md bg-[#111419] p-3 space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-xs font-semibold text-[#F0F2F4]">Summary Note</h2>
                 {!editingNotes && (
@@ -1534,7 +1673,7 @@ export function GameDetailView({
                       }
                     }}
                     placeholder="Personal impressions, endings, or archival summary..."
-                    className="w-full bg-[#16181A] border border-white/[0.08] rounded px-2.5 py-2 text-xs text-[#F0F2F4] placeholder-[#6E7681] leading-5 focus:outline-none focus:border-[#5B9BF0]"
+                    className="w-full bg-[#090B0E] border border-white/[0.08] rounded px-2.5 py-2 text-xs text-[#F0F2F4] placeholder-[#6E7681] leading-5 focus:outline-none focus:border-[#3B93FF]"
                   />
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[10px] text-[#6E7681]">
@@ -1547,7 +1686,7 @@ export function GameDetailView({
                           setDraftNotes(game.notes || '');
                           setEditingNotes(false);
                         }}
-                        className="px-2.5 py-1 rounded text-xs text-[#9CA3AC] hover:text-[#F0F2F4] hover:bg-[#2C3036] cursor-pointer"
+                        className="px-2.5 py-1 rounded text-xs text-[#9CA3AC] hover:text-[#F0F2F4] hover:bg-[#1F252F] cursor-pointer"
                       >
                         Cancel
                       </button>
@@ -1589,7 +1728,7 @@ export function GameDetailView({
               {diaryFormOpen && (
                 <form
                   onSubmit={(e) => void handleSaveDiary(e)}
-                  className="border border-white/[0.1] rounded-md bg-[#1D2023] p-3.5 space-y-2.5"
+                  className="border border-white/[0.1] rounded-md bg-[#111419] p-3.5 space-y-2.5"
                 >
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                     <div>
@@ -1598,7 +1737,7 @@ export function GameDetailView({
                         type="date"
                         value={diaryDate}
                         onChange={(e) => setDiaryDate(e.target.value)}
-                        className="w-full bg-[#16181A] border border-white/[0.08] rounded px-2.5 py-1.5 text-xs font-num text-[#F0F2F4] focus:outline-none focus:border-[#5B9BF0]"
+                        className="w-full bg-[#090B0E] border border-white/[0.08] rounded px-2.5 py-1.5 text-xs font-num text-[#F0F2F4] focus:outline-none focus:border-[#3B93FF]"
                       />
                     </div>
                     <div className="sm:col-span-2">
@@ -1610,7 +1749,7 @@ export function GameDetailView({
                         value={diaryLabel}
                         onChange={(e) => setDiaryLabel(e.target.value)}
                         placeholder="e.g. Act II, First Boss"
-                        className="w-full bg-[#16181A] border border-white/[0.08] rounded px-2.5 py-1.5 text-xs text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#5B9BF0]"
+                        className="w-full bg-[#090B0E] border border-white/[0.08] rounded px-2.5 py-1.5 text-xs text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
                       />
                     </div>
                   </div>
@@ -1632,7 +1771,7 @@ export function GameDetailView({
                         }
                       }}
                       placeholder="Write a checkpoint note or memory..."
-                      className="w-full bg-[#16181A] border border-white/[0.08] rounded px-2.5 py-2 text-xs text-[#F0F2F4] placeholder-[#6E7681] leading-5 focus:outline-none focus:border-[#5B9BF0] resize-y"
+                      className="w-full bg-[#090B0E] border border-white/[0.08] rounded px-2.5 py-2 text-xs text-[#F0F2F4] placeholder-[#6E7681] leading-5 focus:outline-none focus:border-[#3B93FF] resize-y"
                     />
                   </div>
                   <div className="flex items-center justify-between gap-2">
@@ -1646,7 +1785,7 @@ export function GameDetailView({
                           setDiaryFormOpen(false);
                           setEditingDiaryId(null);
                         }}
-                        className="px-3 py-1 rounded text-xs text-[#9CA3AC] hover:text-[#F0F2F4] hover:bg-[#2C3036] cursor-pointer"
+                        className="px-3 py-1 rounded text-xs text-[#9CA3AC] hover:text-[#F0F2F4] hover:bg-[#1F252F] cursor-pointer"
                       >
                         Cancel
                       </button>
@@ -1662,11 +1801,11 @@ export function GameDetailView({
               )}
 
               {sortedDiary.length === 0 ? (
-                <div className="border border-white/[0.08] rounded-md bg-[#1D2023] py-8 text-center text-xs text-[#6E7681]">
+                <div className="border border-white/[0.08] rounded-md bg-[#111419] py-8 text-center text-xs text-[#6E7681]">
                   No timeline entries yet.
                 </div>
               ) : (
-                <div className="border border-white/[0.08] rounded-md bg-[#1D2023] divide-y divide-white/[0.06]">
+                <div className="border border-white/[0.08] rounded-md bg-[#111419] divide-y divide-white/[0.06]">
                   {sortedDiary.map((entry) => (
                     <div
                       key={entry.id}
@@ -1693,7 +1832,7 @@ export function GameDetailView({
                           onClick={() => openEditDiary(entry)}
                           title="Edit entry"
                           aria-label="Edit entry"
-                          className="p-1 rounded text-[#6E7681] hover:text-[#F0F2F4] hover:bg-[#2C3036] cursor-pointer"
+                          className="p-1 rounded text-[#6E7681] hover:text-[#F0F2F4] hover:bg-[#1F252F] cursor-pointer"
                         >
                           <Edit3 className="w-3.5 h-3.5" />
                         </button>
@@ -1717,13 +1856,13 @@ export function GameDetailView({
 
         {/* Reference Links Tab */}
         {tab === 'links' && (
-          <div className="border border-white/[0.08] rounded-md bg-[#1D2023] p-3.5 space-y-2.5 max-w-3xl">
+          <div className="border border-white/[0.08] rounded-md bg-[#111419] p-3.5 space-y-2.5 max-w-3xl">
             <div className="flex items-center justify-between">
               <h2 className="text-xs font-semibold text-[#F0F2F4]">Reference Links</h2>
               <button
                 type="button"
                 onClick={() => onEdit(game)}
-                className="px-2.5 py-1 rounded text-[11px] font-medium bg-[#24282C] hover:bg-[#2C3036] text-[#F0F2F4] cursor-pointer"
+                className="px-2.5 py-1 rounded text-[11px] font-medium bg-[#171B22] hover:bg-[#1F252F] text-[#F0F2F4] cursor-pointer"
               >
                 Manage
               </button>
@@ -1740,7 +1879,7 @@ export function GameDetailView({
                     href={lk.safeUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="flex items-center justify-between gap-3 py-2 hover:bg-[#24282C]/60 px-2 -mx-2 rounded transition-colors"
+                    className="flex items-center justify-between gap-3 py-2 hover:bg-[#171B22]/60 px-2 -mx-2 rounded transition-colors"
                   >
                     <div className="min-w-0">
                       <div className="text-xs font-medium text-[#F0F2F4] truncate">
@@ -1770,7 +1909,7 @@ export function GameDetailView({
                   onClick={() => onOpenGame(rg.id)}
                   className="group text-left cursor-pointer min-w-0"
                 >
-                  <div className="rounded overflow-hidden border border-white/[0.08] group-hover:border-white/25 transition-colors bg-[#1D2023]">
+                  <div className="rounded overflow-hidden border border-white/[0.08] group-hover:border-white/25 transition-colors bg-[#111419]">
                     <CoverArt title={rg.title} src={rg.cover} className="w-full aspect-[2/3]" />
                   </div>
                   <div className="pt-1 text-[11px] font-medium text-[#F0F2F4] truncate">
@@ -1823,7 +1962,7 @@ const SessionRow = memo(function SessionRow({
           onClick={onEdit}
           title="Edit session"
           aria-label="Edit session"
-          className="p-1 rounded text-[#6E7681] hover:text-[#F0F2F4] hover:bg-[#2C3036] transition-colors cursor-pointer"
+          className="p-1 rounded text-[#6E7681] hover:text-[#F0F2F4] hover:bg-[#1F252F] transition-colors cursor-pointer"
         >
           <Edit3 className="w-3 h-3" />
         </button>
@@ -1857,7 +1996,7 @@ const DetailRow = memo(function DetailRow({
         <button
           type="button"
           onClick={onClick}
-          className="text-[#7AB0F5] hover:underline text-right truncate cursor-pointer"
+          className="text-[#78B9FF] hover:underline text-right truncate cursor-pointer"
         >
           {value}
         </button>

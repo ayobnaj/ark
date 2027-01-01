@@ -81,7 +81,7 @@ export function CustomListModal({
       role="dialog"
       aria-modal="true"
     >
-      <div className="w-full max-w-[460px] bg-[#1D2023] border border-white/[0.1] rounded-lg shadow-2xl overflow-hidden animate-modal-in">
+      <div className="w-full max-w-[460px] bg-[#111419] border border-white/[0.1] rounded-lg shadow-2xl overflow-hidden animate-modal-in">
         <div className="flex items-center justify-between px-5 py-4 border-b border-white/[0.08]">
           <h2 className="text-sm font-semibold text-[#F0F2F4]">
             {isEdit ? 'Edit List' : 'New Custom List'}
@@ -90,7 +90,7 @@ export function CustomListModal({
             type="button"
             onClick={onClose}
             aria-label="Close"
-            className="p-1 rounded text-[#6E7681] hover:text-[#F0F2F4] hover:bg-[#2C3036] cursor-pointer"
+            className="p-1 rounded text-[#6E7681] hover:text-[#F0F2F4] hover:bg-[#1F252F] cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -114,7 +114,7 @@ export function CustomListModal({
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="e.g. Top 10 RPGs, Weekend Picks"
-              className="w-full bg-[#16181A] border border-white/[0.08] rounded-md px-3 py-2 text-sm text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#5B9BF0]"
+              className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-2 text-sm text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
             />
           </div>
 
@@ -127,16 +127,16 @@ export function CustomListModal({
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               placeholder="Optional note about what belongs in this list..."
-              className="w-full bg-[#16181A] border border-white/[0.08] rounded-md px-3 py-2 text-sm text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#5B9BF0] resize-y"
+              className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-2 text-sm text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF] resize-y"
             />
           </div>
 
-          <label className="flex items-start gap-3 p-3.5 rounded-md border border-white/[0.08] bg-[#16181A] cursor-pointer hover:border-white/[0.15] transition-colors">
+          <label className="flex items-start gap-3 p-3.5 rounded-md border border-white/[0.08] bg-[#090B0E] cursor-pointer hover:border-white/[0.15] transition-colors">
             <input
               type="checkbox"
               checked={isRanked}
               onChange={(e) => setIsRanked(e.target.checked)}
-              className="mt-0.5 accent-[#5B9BF0]"
+              className="mt-0.5 accent-[#3B93FF]"
             />
             <div>
               <div className="text-xs font-medium text-[#F0F2F4]">Ranked list</div>
@@ -150,7 +150,7 @@ export function CustomListModal({
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 rounded-md text-xs font-medium text-[#9CA3AC] hover:text-[#F0F2F4] hover:bg-[#2C3036] cursor-pointer"
+              className="px-4 py-2 rounded-md text-xs font-medium text-[#9CA3AC] hover:text-[#F0F2F4] hover:bg-[#1F252F] cursor-pointer"
             >
               Cancel
             </button>

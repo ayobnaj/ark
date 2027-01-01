@@ -14,11 +14,11 @@ interface CoverArtProps {
 }
 
 const FALLBACK_TONES = [
-  'bg-gradient-to-br from-[#23272D] to-[#171A1D]',
-  'bg-gradient-to-br from-[#25262B] to-[#18191C]',
-  'bg-gradient-to-br from-[#20262C] to-[#16191C]',
-  'bg-gradient-to-br from-[#262522] to-[#181817]',
-  'bg-gradient-to-br from-[#212529] to-[#15181A]',
+  'bg-gradient-to-br from-[#20252D] to-[#13161B]',
+  'bg-gradient-to-br from-[#22242B] to-[#14161A]',
+  'bg-gradient-to-br from-[#1C232B] to-[#12161B]',
+  'bg-gradient-to-br from-[#232220] to-[#141413]',
+  'bg-gradient-to-br from-[#1E2228] to-[#121418]',
 ];
 
 function getToneIndex(title: string): number {
@@ -43,7 +43,7 @@ export const CoverArt = memo(function CoverArt({
 
   if (src && !failed) {
     return (
-      <div className={`relative overflow-hidden bg-[#1D2023] ${className}`}>
+      <div className={`relative overflow-hidden bg-[#111419] ${className}`}>
         <img
           src={src}
           alt={title}
@@ -51,7 +51,7 @@ export const CoverArt = memo(function CoverArt({
           loading="lazy"
           decoding="async"
           onError={() => setFailed(true)}
-          className="w-full h-full object-cover transition-transform duration-200 group-hover:scale-[1.03]"
+          className="poster-img w-full h-full object-cover"
         />
       </div>
     );

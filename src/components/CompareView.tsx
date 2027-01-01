@@ -204,7 +204,7 @@ export function CompareView({
             Side-by-side comparison of two titles in your archive.
           </p>
         </div>
-        <div className="py-16 border border-white/[0.08] rounded-lg bg-[#1D2023] text-center space-y-2">
+        <div className="py-16 border border-white/[0.08] rounded-lg bg-[#111419] text-center space-y-2">
           <p className="text-sm text-[#9CA3AC]">Add at least two games to compare them.</p>
           <p className="text-xs text-[#6E7681]">
             Currently {sortedGames.length} {sortedGames.length === 1 ? 'title' : 'titles'} in your archive.
@@ -229,7 +229,7 @@ export function CompareView({
           value={leftId}
           onChange={(e) => setLeftId(e.target.value)}
           aria-label="First game to compare"
-          className="w-full bg-[#1D2023] border border-white/[0.08] rounded-md px-3 py-2 text-sm text-[#F0F2F4] focus:outline-none focus:border-[#5B9BF0]"
+          className="w-full bg-[#111419] border border-white/[0.08] rounded-md px-3 py-2 text-sm text-[#F0F2F4] focus:outline-none focus:border-[#3B93FF]"
         >
           {sortedGames.map((g) => (
             <option key={g.id} value={g.id}>
@@ -245,7 +245,7 @@ export function CompareView({
           }}
           title="Swap games"
           aria-label="Swap games"
-          className="mx-auto p-2 rounded-md border border-white/[0.08] bg-[#1D2023] hover:bg-[#2C3036] text-[#9CA3AC] hover:text-[#F0F2F4] transition-colors cursor-pointer"
+          className="mx-auto p-2 rounded-md border border-white/[0.08] bg-[#111419] hover:bg-[#1F252F] text-[#9CA3AC] hover:text-[#F0F2F4] transition-colors cursor-pointer"
         >
           <ArrowLeftRight className="w-4 h-4" />
         </button>
@@ -253,7 +253,7 @@ export function CompareView({
           value={rightId}
           onChange={(e) => setRightId(e.target.value)}
           aria-label="Second game to compare"
-          className="w-full bg-[#1D2023] border border-white/[0.08] rounded-md px-3 py-2 text-sm text-[#F0F2F4] focus:outline-none focus:border-[#5B9BF0]"
+          className="w-full bg-[#111419] border border-white/[0.08] rounded-md px-3 py-2 text-sm text-[#F0F2F4] focus:outline-none focus:border-[#3B93FF]"
         >
           {sortedGames.map((g) => (
             <option key={g.id} value={g.id}>
@@ -264,9 +264,9 @@ export function CompareView({
       </div>
 
       {leftGame && rightGame && (
-        <div className="border border-white/[0.08] rounded-lg bg-[#1D2023] overflow-hidden">
+        <div className="border border-white/[0.08] rounded-lg bg-[#111419] overflow-hidden">
           {/* Header Covers */}
-          <div className="grid grid-cols-[120px_1fr_1fr] sm:grid-cols-[180px_1fr_1fr] gap-4 p-5 border-b border-white/[0.08] bg-[#191C1F]">
+          <div className="grid grid-cols-[120px_1fr_1fr] sm:grid-cols-[180px_1fr_1fr] gap-4 p-5 border-b border-white/[0.08] bg-[#0B0D11]">
             <div className="hidden sm:flex items-end text-[11px] font-medium text-[#6E7681]">
               Attribute
             </div>
@@ -306,7 +306,7 @@ export function CompareView({
                 <span
                   className={`${row.numeric ? 'font-num' : ''} break-words ${
                     row.winner === 'left'
-                      ? 'text-[#7AB0F5] font-semibold'
+                      ? 'text-[#78B9FF] font-semibold'
                       : 'text-[#D1D5DB]'
                   }`}
                 >
@@ -315,7 +315,7 @@ export function CompareView({
                 <span
                   className={`${row.numeric ? 'font-num' : ''} break-words ${
                     row.winner === 'right'
-                      ? 'text-[#7AB0F5] font-semibold'
+                      ? 'text-[#78B9FF] font-semibold'
                       : 'text-[#D1D5DB]'
                   }`}
                 >

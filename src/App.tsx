@@ -8,16 +8,18 @@
  *   custom suggestions (`ga-custom-suggestions-v1`). Do NOT introduce Firebase or background sync.
  * - Network policy: Zero automatic API calls. External metadata lookup in `server.ts` is strictly
  *   opt-in via the `metadataApis` plugin and manual user click.
- * - UI conventions: Dark minimal `#16181A` base / `#1D2023` surface / `#5B9BF0` accent, English
+ * - UI conventions: Dark minimal `#090B0E` base / `#111419` surface / `#3B93FF` accent, English
  *   LTR, tabular numerals via `.font-num`.
  * - Key layouts (preserve unless user asks to change):
- *   - Desktop sidebar: permanently fixed icon-only (`md:w-[56px]`) with tooltips (no collapse toggle).
- *   - Dashboard: Steam Library Home–inspired (sticky left quick game list + spotlight hero with
- *     attached stats bar + wide lead card on Recent Games shelf).
+ *   - Desktop sidebar: collapsible/expandable (`md:w-[224px]` ↔ `md:w-[60px]`), persisted via
+ *     `ga-sidebar-collapsed-v1`, toggled from the border-seam handle or `Ctrl/Cmd+B`.
+ *   - Dashboard: Epic/Heroic–inspired spotlight hero with right-side switcher rail, attached
+ *     clickable stats strip, and Steam-style shelves.
  *   - Settings & Statistics hub: compact two-column VS Code–style layout (top bar + narrow rail).
  *   - Intentionally removed clutter: header Command button & Install App buttons (keep removed).
- * - Shortcuts: `/` focuses search, `Ctrl/Cmd+K` opens CommandPalette, `Esc` blurs search/fields
- *   before closing dialogs, `[` / `]` navigates Prev/Next in GameDetailView.
+ * - Shortcuts: `/` focuses search, `Ctrl/Cmd+K` focuses search, `Ctrl/Cmd+Shift+P` opens
+ *   CommandPalette, `Ctrl/Cmd+B` toggles sidebar, `Esc` blurs search/fields before closing dialogs,
+ *   `[` / `]` navigates Prev/Next in GameDetailView.
  * - Performance: Modals and heavy views are lazy-loaded via `React.lazy`. Card/row handlers passed
  *   to memoized children must stay wrapped in `useCallback`.
  */
@@ -35,36 +37,55 @@ import React, {
 import {
   Archive,
   ArrowDown,
+  AlertCircle,
   ArrowLeft,
   ArrowUp,
+  ArrowUpRight,
   BarChart3,
+  Bookmark,
   Check,
+  CheckCircle2,
   CheckSquare,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  Cloud,
+  Compass,
   Copy,
+  Cpu,
+  Database,
   Download,
   Edit3,
   ExternalLink,
   FileSpreadsheet,
+  FolderOpen,
   FolderPlus,
   Gamepad2,
   Globe,
   HardDrive,
   Home,
+  Image as ImageIcon,
+  Key,
   Keyboard,
   Layers,
   LayoutGrid,
   List,
   ListPlus,
   Menu,
+  Moon,
   MoreHorizontal,
+  Palette,
   Plus,
   Puzzle,
   RefreshCw,
   Search,
   Settings,
+  ShieldCheck,
   Shuffle,
   SlidersHorizontal,
+  Sparkles,
   Star,
+  Sun,
   Trash2,
   Upload,
   X,
@@ -72,9 +93,13 @@ import {
 import { ConfirmModal } from './components/ConfirmModal';
 import { CoverArt } from './components/CoverArt';
 import {
+  type FamousDlcEntry,
   type FamousGameEntry,
+  loadCustomDlcSuggestions,
   loadCustomSuggestions,
+  loadFamousDlcs,
   loadFamousGames,
+  saveCustomDlcSuggestions,
   saveCustomSuggestions,
 } from './lib/suggestions';
 import {
@@ -114,6 +139,7 @@ import {
   createSampleLists,
   formatCurrency,
   formatDate,
+  DLC_TYPES,
   formatNumber,
   FREE_GAME_APIS,
   getAlphaBucket,
@@ -152,8 +178,33 @@ import {
   savePluginState,
 } from './lib/plugins';
 import {
+  AI_IMAGE_APIS,
+  applyDisplayPrefs,
+  CLOUD_PROVIDER_LABELS,
+  type CloudProviderId,
+  type CloudSyncPrefs,
+  type ColorMode,
+  CORNER_PRESETS,
+  type CornerStyle,
+  DEFAULT_DISPLAY_PREFS,
+  type DisplayPrefs,
+  loadApiEndpoints,
+  loadCloudSyncPrefs,
+  loadDisplayPrefs,
+  sanitizeEndpointUrl,
+  saveApiEndpoints,
+  saveCloudSyncPrefs,
+  saveDisplayPrefs,
+  saveJsonToSyncFile,
+  SERVER_ENV_TEMPLATE,
+  supportsSyncFilePicker,
+  THEME_PRESETS,
+  type ThemeId,
+} from './lib/prefs';
+import {
   ArchiveExportPayload,
   CustomListRecord,
+  DlcType,
   ExperienceRecord,
   GameRecord,
   GameStatus,
@@ -240,6 +291,14 @@ function readInitialLibrarySize(): LibrarySize {
   return 'md';
 }
 
+function readInitialSidebarCollapsed(): boolean {
+  try {
+    return localStorage.getItem('ga-sidebar-collapsed-v1') === '1';
+  } catch {
+    return false;
+  }
+}
+
 interface ContextMenuState {
   x: number;
   y: number;
@@ -269,6 +328,146 @@ interface ToastItem {
   onAction?: () => void | Promise<void>;
 }
 
+const KEYBOARD_SHORTCUTS = [
+  { key: '/ or Ctrl + K', desc: 'Focus library search' },
+  { key: 'Ctrl + Shift + P', desc: 'Open command palette' },
+  { key: 'Ctrl + B', desc: 'Toggle sidebar' },
+  { key: 'Alt + N', desc: 'Add new game' },
+  { key: '[ / ]', desc: 'Previous / next game' },
+  { key: 'Ctrl + Enter', desc: 'Save open note or session' },
+  { key: '?', desc: 'Toggle shortcuts help' },
+  { key: 'Esc', desc: 'Clear search, blur, or close' },
+] as const;
+
+type ApiCheckStatus = 'ready' | 'needs-key' | 'error';
+
+interface ApiCardItem {
+  id: string;
+  serverKey: string;
+  isAi?: boolean;
+  name: string;
+  authType: 'no-key' | 'free-key';
+  bestFor: string;
+  endpointPreview: string;
+  docsUrl: string;
+  envHint?: string;
+}
+
+const API_SERVER_KEY_MAP: Record<string, string> = {
+  'steam-store': 'steam',
+  'gog-catalog': 'gog',
+  cheapshark: 'steam',
+};
+
+const API_GROUPS: Array<{
+  id: string;
+  label: string;
+  desc: string;
+  items: ApiCardItem[];
+}> = (() => {
+  const byId = new Map(FREE_GAME_APIS.map((a) => [a.id, a]));
+  const pickFree = (ids: string[]): ApiCardItem[] =>
+    ids
+      .map((id) => byId.get(id))
+      .filter((a): a is NonNullable<typeof a> => Boolean(a))
+      .map((a) => ({
+        id: a.id,
+        serverKey: API_SERVER_KEY_MAP[a.id] ?? a.id,
+        name: a.name,
+        authType: a.authType,
+        bestFor: a.bestFor,
+        endpointPreview: a.endpointPreview,
+        docsUrl: a.docsUrl,
+        envHint: a.envHint,
+      }));
+
+  return [
+    {
+      id: 'metadata',
+      label: 'Game Metadata',
+      desc: 'Storefronts, release dates, developers, tags, and pricing catalogs.',
+      items: pickFree([
+        'steam-store',
+        'gog-catalog',
+        'igdb',
+        'rawg',
+        'freetogame',
+        'wikidata',
+        'mobygames',
+        'cheapshark',
+      ]),
+    },
+    {
+      id: 'artwork',
+      label: 'Artwork & Covers',
+      desc: 'High-resolution vertical posters, hero banners, logos, and icons.',
+      items: pickFree(['steamgriddb']),
+    },
+    {
+      id: 'ai',
+      label: 'AI Image Generation',
+      desc: 'Optional providers for generating stylized cover art via your server proxy.',
+      items: AI_IMAGE_APIS.map((a) => ({
+        id: a.id,
+        serverKey: a.serverKey,
+        isAi: true,
+        name: a.name,
+        authType: a.authType,
+        bestFor: a.bestFor,
+        endpointPreview: a.endpointPreview,
+        docsUrl: a.docsUrl,
+        envHint: a.envHint,
+      })),
+    },
+    {
+      id: 'retro',
+      label: 'Retro & Technical',
+      desc: 'Classic console box art, achievements, PC engine fixes, and preservation.',
+      items: pickFree(['pcgamingwiki', 'thegamesdb', 'retroachievements', 'screenscraper']),
+    },
+  ];
+})();
+
+const CLOUD_PROVIDER_CARDS: Array<{
+  id: Exclude<CloudProviderId, 'none'>;
+  name: string;
+  tagline: string;
+  hint: string;
+  dotColor: string;
+  envVar?: string;
+}> = [
+  {
+    id: 'gdrive',
+    name: 'Google Drive',
+    tagline: 'Sync via your own Google Drive desktop folder',
+    hint: 'Save & restore backups directly inside My Drive.',
+    dotColor: '#4285F4',
+    envVar: 'GOOGLE_DRIVE_CLIENT_ID',
+  },
+  {
+    id: 'onedrive',
+    name: 'Microsoft OneDrive',
+    tagline: 'Sync via your own Windows OneDrive folder',
+    hint: 'Ideal for Windows PCs with built-in OneDrive sync.',
+    dotColor: '#0078D4',
+    envVar: 'ONEDRIVE_CLIENT_ID',
+  },
+  {
+    id: 'dropbox',
+    name: 'Dropbox',
+    tagline: 'Sync via your personal Dropbox directory',
+    hint: 'Fast delta sync across desktop and mobile devices.',
+    dotColor: '#0061FF',
+  },
+  {
+    id: 'custom',
+    name: 'Custom Sync Folder',
+    tagline: 'Syncthing, Nextcloud, NAS, or USB drive',
+    hint: 'Point to any local folder you mirror yourself.',
+    dotColor: '#10B981',
+  },
+];
+
 export default function App() {
   const [games, setGames] = useState<GameRecord[]>([]);
   const [experiences, setExperiences] = useState<ExperienceRecord[]>([]);
@@ -283,6 +482,7 @@ export default function App() {
   const [selectedListId, setSelectedListId] = useState<string | null>(initialHash.listId);
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(readInitialSidebarCollapsed);
 
   // Library Filters & View State
   const [searchQuery, setSearchQuery] = useState('');
@@ -337,6 +537,7 @@ export default function App() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [bulkImportOpen, setBulkImportOpen] = useState(false);
+  const [suggestionsKind, setSuggestionsKind] = useState<'games' | 'dlcs'>('games');
   const [famousListQuery, setFamousListQuery] = useState('');
   const [customSuggestions, setCustomSuggestions] =
     useState<FamousGameEntry[]>(loadCustomSuggestions);
@@ -348,13 +549,50 @@ export default function App() {
   const [newSugTitle, setNewSugTitle] = useState('');
   const [newSugDev, setNewSugDev] = useState('');
   const [newSugYear, setNewSugYear] = useState('');
+  const [dlcListQuery, setDlcListQuery] = useState('');
+  const [customDlcSuggestions, setCustomDlcSuggestions] =
+    useState<FamousDlcEntry[]>(loadCustomDlcSuggestions);
+  const [famousDlcCatalog, setFamousDlcCatalog] = useState<FamousDlcEntry[]>([]);
+  const [dlcSuggestionFilter, setDlcSuggestionFilter] = useState<'all' | 'owned' | 'added'>('all');
+  const [dlcSuggestionsExpandedView, setDlcSuggestionsExpandedView] = useState(false);
+  const [dlcSuggestionsVisibleCount, setDlcSuggestionsVisibleCount] = useState(40);
+  const [newDlcSugOpen, setNewDlcSugOpen] = useState(false);
+  const [newDlcSugTitle, setNewDlcSugTitle] = useState('');
+  const [newDlcSugParent, setNewDlcSugParent] = useState('');
+  const [newDlcSugDev, setNewDlcSugDev] = useState('');
+  const [newDlcSugYear, setNewDlcSugYear] = useState('');
+  const [newDlcSugType, setNewDlcSugType] = useState<DlcType>('DLC');
   const [apiAuthFilter, setApiAuthFilter] = useState<'all' | 'no-key' | 'free-key'>('all');
-  const [freeApisExpanded, setFreeApisExpanded] = useState(false);
   const [settingsSearch, setSettingsSearch] = useState('');
   const [settingsCategory, setSettingsCategory] = useState<
-    'all' | 'display' | 'backup' | 'maintenance' | 'plugins' | 'system'
+    'all' | 'display' | 'data' | 'cloud' | 'maintenance' | 'plugins' | 'apis' | 'shortcuts'
   >('display');
-  const [homeGameFilter, setHomeGameFilter] = useState('');
+  const [displayPrefs, setDisplayPrefs] = useState<DisplayPrefs>(loadDisplayPrefs);
+  const [apiEndpoints, setApiEndpoints] = useState<Record<string, string>>(loadApiEndpoints);
+  const [apiEndpointDrafts, setApiEndpointDrafts] = useState<Record<string, string>>(loadApiEndpoints);
+  const [checkingApiId, setCheckingApiId] = useState<string | null>(null);
+  const [apiCheckResults, setApiCheckResults] = useState<Record<string, ApiCheckStatus>>({});
+  const [showEnvTemplate, setShowEnvTemplate] = useState(false);
+  const [serverApiStatus, setServerApiStatus] = useState<{
+    checking: boolean;
+    noKeySources: string[];
+    configuredKeySources: string[];
+    configuredAiSources: string[];
+    configuredCloudProviders: string[];
+    error: string | null;
+    checkedAt: string | null;
+  }>({
+    checking: false,
+    noKeySources: [],
+    configuredKeySources: [],
+    configuredAiSources: [],
+    configuredCloudProviders: [],
+    error: null,
+    checkedAt: null,
+  });
+  const [cloudSyncPrefs, setCloudSyncPrefs] = useState<CloudSyncPrefs>(loadCloudSyncPrefs);
+  const [syncingCloud, setSyncingCloud] = useState(false);
+  const [spotlightGameId, setSpotlightGameId] = useState<string | null>(null);
   const [plugins, setPlugins] = useState<PluginState>(loadPluginState);
   const [lastExportedAt, setLastExportedAt] = useState<string | null>(loadLastExportedAt);
   const [backlogSort, setBacklogSort] = useState<'recent' | 'shortest'>('recent');
@@ -468,6 +706,14 @@ export default function App() {
   useEffect(() => {
     localStorage.setItem('ga-library-size', librarySize);
   }, [librarySize]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('ga-sidebar-collapsed-v1', sidebarCollapsed ? '1' : '0');
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [sidebarCollapsed]);
 
   useEffect(() => {
     savePluginState(plugins);
@@ -614,6 +860,9 @@ export default function App() {
       } else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         searchInputRef.current?.focus();
+      } else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'b') {
+        e.preventDefault();
+        setSidebarCollapsed((prev) => !prev);
       } else if (e.altKey && e.key.toLowerCase() === 'n') {
         e.preventDefault();
         openAddGame();
@@ -783,6 +1032,54 @@ export default function App() {
     [allSuggestions, existingTitleKeys]
   );
 
+  const gamesByNormalizedTitle = useMemo(() => {
+    const map = new Map<string, GameRecord>();
+    for (const g of games) {
+      const k = g.title.trim().toLowerCase().replace(/\s+/g, ' ');
+      if (k && !map.has(k)) map.set(k, g);
+    }
+    return map;
+  }, [games]);
+
+  useEffect(() => {
+    applyDisplayPrefs(displayPrefs);
+    saveDisplayPrefs(displayPrefs);
+  }, [displayPrefs]);
+
+  const customDlcSuggestionKeys = useMemo(() => {
+    const set = new Set<string>();
+    for (const entry of customDlcSuggestions) {
+      set.add(
+        `${entry.parentGame.trim().toLowerCase()}|${entry.title.trim().toLowerCase()}|${entry.releaseYear}`
+      );
+    }
+    return set;
+  }, [customDlcSuggestions]);
+
+  useEffect(() => {
+    if (famousDlcCatalog.length > 0) return;
+    if (route !== 'suggestions' && route !== 'game') return;
+    let cancelled = false;
+    void loadFamousDlcs().then((list) => {
+      if (!cancelled && list.length > 0) setFamousDlcCatalog(list);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [route, famousDlcCatalog.length]);
+
+  const allDlcSuggestions = useMemo(() => {
+    const seen = new Set<string>();
+    const out: FamousDlcEntry[] = [];
+    for (const entry of [...customDlcSuggestions, ...famousDlcCatalog]) {
+      const key = `${entry.parentGame.trim().toLowerCase()}|${entry.title.trim().toLowerCase()}|${entry.releaseYear}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(entry);
+    }
+    return out;
+  }, [customDlcSuggestions, famousDlcCatalog]);
+
   const handleAddCustomSuggestion = (e: React.FormEvent) => {
     e.preventDefault();
     const t = newSugTitle.trim();
@@ -808,7 +1105,7 @@ export default function App() {
     setNewSugDev('');
     setNewSugYear('');
     setNewSugOpen(false);
-    showToast(`Added "${t}" to suggestions.`);
+    showToast(`Added "${t}" to game suggestions.`);
   };
 
   const handleDeleteCustomSuggestion = (entry: FamousGameEntry) => {
@@ -821,13 +1118,98 @@ export default function App() {
     );
     setCustomSuggestions(next);
     saveCustomSuggestions(next);
-    showToast(`Removed "${entry.title}" from suggestions.`);
+    showToast(`Removed "${entry.title}" from game suggestions.`);
   };
 
-  const filteredFreeApis = useMemo(() => {
-    if (apiAuthFilter === 'all') return FREE_GAME_APIS;
-    return FREE_GAME_APIS.filter((a) => a.authType === apiAuthFilter);
-  }, [apiAuthFilter]);
+  const handleAddCustomDlcSuggestion = (e: React.FormEvent) => {
+    e.preventDefault();
+    const t = newDlcSugTitle.trim();
+    const p = newDlcSugParent.trim();
+    const d = newDlcSugDev.trim();
+    const y = Math.round(Number(newDlcSugYear));
+    if (!t || !p || !d || !Number.isFinite(y) || y < 1950 || y > 2099) {
+      showToast('Enter a valid DLC title, base game, developer, and year (1950–2099).', 'error');
+      return;
+    }
+    const key = `${p.toLowerCase()}|${t.toLowerCase()}|${y}`;
+    if (
+      allDlcSuggestions.some(
+        (item) =>
+          `${item.parentGame.trim().toLowerCase()}|${item.title.trim().toLowerCase()}|${item.releaseYear}` ===
+          key
+      )
+    ) {
+      showToast('That DLC is already in the DLC suggestion list.', 'info');
+      return;
+    }
+    const next: FamousDlcEntry[] = [
+      { title: t, parentGame: p, developer: d, releaseYear: y, type: newDlcSugType },
+      ...customDlcSuggestions,
+    ];
+    setCustomDlcSuggestions(next);
+    saveCustomDlcSuggestions(next);
+    setNewDlcSugTitle('');
+    setNewDlcSugParent('');
+    setNewDlcSugDev('');
+    setNewDlcSugYear('');
+    setNewDlcSugType('DLC');
+    setNewDlcSugOpen(false);
+    showToast(`Added "${t}" to DLC suggestions.`);
+  };
+
+  const handleDeleteCustomDlcSuggestion = (entry: FamousDlcEntry) => {
+    const next = customDlcSuggestions.filter(
+      (item) =>
+        !(
+          item.parentGame.trim().toLowerCase() === entry.parentGame.trim().toLowerCase() &&
+          item.title.trim().toLowerCase() === entry.title.trim().toLowerCase() &&
+          item.releaseYear === entry.releaseYear
+        )
+    );
+    setCustomDlcSuggestions(next);
+    saveCustomDlcSuggestions(next);
+    showToast(`Removed "${entry.title}" from DLC suggestions.`);
+  };
+
+  const handleAddDlcFromSuggestion = async (entry: FamousDlcEntry) => {
+    const normParent = entry.parentGame.trim().toLowerCase().replace(/\s+/g, ' ');
+    const baseGame = gamesByNormalizedTitle.get(normParent);
+    if (!baseGame) {
+      openAddFromSuggestion({
+        title: entry.parentGame,
+        developer: entry.developer,
+        releaseYear: entry.releaseYear,
+      });
+      showToast(`Add "${entry.parentGame}" to your library first.`, 'info');
+      return;
+    }
+    const normDlcTitle = entry.title.trim().toLowerCase().replace(/\s+/g, ' ');
+    const existingDlcs = baseGame.dlcs || [];
+    if (
+      existingDlcs.some(
+        (d) => d.title.trim().toLowerCase().replace(/\s+/g, ' ') === normDlcTitle
+      )
+    ) {
+      showToast(`"${entry.title}" is already added to ${baseGame.title}.`, 'info');
+      return;
+    }
+    await handleUpdateGameExtras(baseGame.id, {
+      dlcs: [
+        ...existingDlcs,
+        {
+          id: uid(),
+          title: entry.title,
+          type: entry.type,
+          status: 'backlog',
+          hours: null,
+          score: null,
+          releaseYear: entry.releaseYear,
+          notes: '',
+        },
+      ],
+    });
+    showToast(`Added "${entry.title}" to ${baseGame.title}.`);
+  };
 
   const libraryGames = useMemo(() => {
     const q = deferredSearchQuery.trim().toLowerCase();
@@ -955,13 +1337,28 @@ export default function App() {
     [games]
   );
 
-  const featuredGame = useMemo(() => {
+  const spotlightCandidates = useMemo(() => {
+    const out: GameRecord[] = [];
+    const seen = new Set<string>();
     const playing = [...games]
       .filter((g) => g.status === 'playing')
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-    if (playing.length > 0) return playing[0];
-    return recentGames[0] || null;
-  }, [games, recentGames]);
+    for (const g of [...playing, ...recentGames, ...favoriteGames]) {
+      if (seen.has(g.id)) continue;
+      seen.add(g.id);
+      out.push(g);
+      if (out.length >= 5) break;
+    }
+    return out;
+  }, [games, recentGames, favoriteGames]);
+
+  const featuredGame = useMemo(() => {
+    if (spotlightGameId) {
+      const match = games.find((g) => g.id === spotlightGameId);
+      if (match) return match;
+    }
+    return spotlightCandidates[0] || null;
+  }, [games, spotlightGameId, spotlightCandidates]);
 
   const totalLoggedHours = useMemo(
     () => experiences.reduce((s, e) => s + (e.hours || 0), 0),
@@ -975,21 +1372,6 @@ export default function App() {
       scored.reduce((s, g) => s + (g.personalScore || 0), 0) / scored.length
     );
   }, [games]);
-
-  const homeQuickList = useMemo(() => {
-    const q = homeGameFilter.trim().toLowerCase();
-    const filtered = q
-      ? games.filter((g) => g.title.toLowerCase().includes(q))
-      : games;
-    const sorted = [...filtered].sort((a, b) =>
-      a.title.localeCompare(b.title, 'en')
-    );
-    return {
-      favorites: sorted.filter((g) => g.isFavorite),
-      others: sorted.filter((g) => !g.isFavorite),
-      total: sorted.length,
-    };
-  }, [games, homeGameFilter]);
 
   const sortedExperiences = useMemo(
     () =>
@@ -1423,7 +1805,7 @@ export default function App() {
 
   const requestDeleteCustomList = (list: CustomListRecord) => {
     setConfirmState({
-      title: 'Delete List',
+      title: 'Delete Collection',
       description: `Delete "${list.name}"? Your games will remain safely in the library.`,
       confirmLabel: 'Delete',
       onConfirm: async () => {
@@ -1610,6 +1992,202 @@ export default function App() {
       saveLastExportedAt(exportedAt);
       setLastExportedAt(exportedAt);
       showToast('Portable JSON backup saved.');
+    }
+  };
+
+  const evaluateApiStatus = (
+    item: ApiCardItem,
+    data: {
+      noKeySources?: string[];
+      configuredKeySources?: string[];
+      configuredAiSources?: string[];
+    }
+  ): ApiCheckStatus => {
+    if (item.authType === 'no-key') return 'ready';
+    if (item.isAi) {
+      return Array.isArray(data.configuredAiSources) &&
+        data.configuredAiSources.includes(item.serverKey)
+        ? 'ready'
+        : 'needs-key';
+    }
+    return Array.isArray(data.configuredKeySources) &&
+      data.configuredKeySources.includes(item.serverKey)
+      ? 'ready'
+      : 'needs-key';
+  };
+
+  const fetchServerApiStatusPayload = async () => {
+    const res = await fetch('/api/metadata/status', { signal: AbortSignal.timeout(5000) });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return (await res.json()) as {
+      noKeySources?: string[];
+      configuredKeySources?: string[];
+      configuredAiSources?: string[];
+      configuredCloudProviders?: string[];
+    };
+  };
+
+  const handleCheckServerApiStatus = async () => {
+    setServerApiStatus((prev) => ({ ...prev, checking: true, error: null }));
+    try {
+      const data = await fetchServerApiStatusPayload();
+      const nextResults: Record<string, ApiCheckStatus> = {};
+      for (const group of API_GROUPS) {
+        for (const item of group.items) {
+          nextResults[item.id] = evaluateApiStatus(item, data);
+        }
+      }
+      setApiCheckResults(nextResults);
+      setServerApiStatus({
+        checking: false,
+        noKeySources: Array.isArray(data.noKeySources) ? data.noKeySources : [],
+        configuredKeySources: Array.isArray(data.configuredKeySources) ? data.configuredKeySources : [],
+        configuredAiSources: Array.isArray(data.configuredAiSources) ? data.configuredAiSources : [],
+        configuredCloudProviders: Array.isArray(data.configuredCloudProviders)
+          ? data.configuredCloudProviders
+          : [],
+        error: null,
+        checkedAt: new Date().toISOString(),
+      });
+      showToast('All API statuses refreshed.');
+    } catch {
+      const errResults: Record<string, ApiCheckStatus> = {};
+      for (const group of API_GROUPS) {
+        for (const item of group.items) {
+          errResults[item.id] = item.authType === 'no-key' ? 'ready' : 'error';
+        }
+      }
+      setApiCheckResults(errResults);
+      setServerApiStatus((prev) => ({
+        ...prev,
+        checking: false,
+        error: 'Local proxy server not reachable (normal in pure offline mode).',
+      }));
+    }
+  };
+
+  const handleCheckSingleApi = async (item: ApiCardItem) => {
+    setCheckingApiId(item.id);
+    try {
+      const data = await fetchServerApiStatusPayload();
+      setServerApiStatus({
+        checking: false,
+        noKeySources: Array.isArray(data.noKeySources) ? data.noKeySources : [],
+        configuredKeySources: Array.isArray(data.configuredKeySources) ? data.configuredKeySources : [],
+        configuredAiSources: Array.isArray(data.configuredAiSources) ? data.configuredAiSources : [],
+        configuredCloudProviders: Array.isArray(data.configuredCloudProviders)
+          ? data.configuredCloudProviders
+          : [],
+        error: null,
+        checkedAt: new Date().toISOString(),
+      });
+      const status = evaluateApiStatus(item, data);
+      setApiCheckResults((prev) => ({ ...prev, [item.id]: status }));
+      showToast(
+        status === 'ready'
+          ? `${item.name} is ready.`
+          : `${item.name} needs ${item.envHint || 'a server .env key'}.`,
+        status === 'ready' ? 'success' : 'info'
+      );
+    } catch {
+      setApiCheckResults((prev) => ({ ...prev, [item.id]: 'error' }));
+      setServerApiStatus((prev) => ({
+        ...prev,
+        error: 'Local proxy server not reachable (normal in pure offline mode).',
+      }));
+      showToast(`Could not reach proxy to check ${item.name}.`, 'error');
+    } finally {
+      setCheckingApiId((curr) => (curr === item.id ? null : curr));
+    }
+  };
+
+  const handleSaveApiEndpoint = (apiId: string, apiName: string) => {
+    const raw = (apiEndpointDrafts[apiId] || '').trim();
+    if (!raw) {
+      const next = { ...apiEndpoints };
+      delete next[apiId];
+      setApiEndpoints(next);
+      saveApiEndpoints(next);
+      showToast(`Cleared custom URL for ${apiName}.`);
+      return;
+    }
+    const clean = sanitizeEndpointUrl(raw);
+    if (!clean) {
+      showToast('Endpoint URL must start with http:// or https://.', 'error');
+      return;
+    }
+    const next = { ...apiEndpoints, [apiId]: clean };
+    setApiEndpoints(next);
+    setApiEndpointDrafts((prev) => ({ ...prev, [apiId]: clean }));
+    saveApiEndpoints(next);
+    showToast(`Saved custom endpoint for ${apiName}.`);
+  };
+
+  const handleClearApiEndpoint = (apiId: string, apiName: string) => {
+    const next = { ...apiEndpoints };
+    delete next[apiId];
+    setApiEndpoints(next);
+    setApiEndpointDrafts((prev) => {
+      const copy = { ...prev };
+      delete copy[apiId];
+      return copy;
+    });
+    saveApiEndpoints(next);
+    showToast(`Reset ${apiName} to default endpoint.`);
+  };
+
+  const handleUpdateCloudSyncPrefs = (patch: Partial<CloudSyncPrefs>) => {
+    const next: CloudSyncPrefs = { ...cloudSyncPrefs, ...patch };
+    setCloudSyncPrefs(next);
+    saveCloudSyncPrefs(next);
+  };
+
+  const handleSyncToCloudFolder = async () => {
+    setSyncingCloud(true);
+    try {
+      const exportedAt = new Date().toISOString();
+      const payload: ArchiveExportPayload = {
+        version: 5,
+        exportedAt,
+        games,
+        experiences,
+        ips,
+        customLists,
+        plugins,
+      };
+      const json = JSON.stringify(payload, null, 2);
+      const targetName = cloudSyncPrefs.fileName.trim().endsWith('.json')
+        ? cloudSyncPrefs.fileName.trim()
+        : `${cloudSyncPrefs.fileName.trim() || 'game-archive-backup'}.json`;
+      const result = await saveJsonToSyncFile(json, targetName);
+      if (result.saved) {
+        saveLastExportedAt(exportedAt);
+        setLastExportedAt(exportedAt);
+        handleUpdateCloudSyncPrefs({ fileName: result.fileName, lastSyncedAt: exportedAt });
+        showToast(
+          `Saved backup to ${
+            cloudSyncPrefs.provider === 'none'
+              ? result.fileName
+              : `${CLOUD_PROVIDER_LABELS[cloudSyncPrefs.provider]} folder`
+          }.`
+        );
+      } else if (result.fallback) {
+        const ok = await saveTextFileLocally(
+          targetName,
+          json,
+          'application/json',
+          '.json',
+          'Game Archive Sync Backup (JSON)'
+        );
+        if (ok) {
+          saveLastExportedAt(exportedAt);
+          setLastExportedAt(exportedAt);
+          handleUpdateCloudSyncPrefs({ fileName: targetName, lastSyncedAt: exportedAt });
+          showToast('Backup downloaded — save it inside your Drive or OneDrive sync folder.');
+        }
+      }
+    } finally {
+      setSyncingCloud(false);
     }
   };
 
@@ -1802,92 +2380,184 @@ export default function App() {
   const selectedList = selectedListId ? listMap.get(selectedListId) || null : null;
   const alphaMode = sortBy === 'title-asc' || sortBy === 'title-desc';
 
+  const activePageTitle =
+    route === 'dashboard'
+      ? 'Home'
+      : route === 'library'
+        ? 'Library'
+        : route === 'favorites'
+          ? 'Favorites'
+          : route === 'ips'
+            ? 'Franchises'
+            : route === 'ip'
+              ? selectedIp?.name || 'Franchise'
+              : route === 'lists'
+                ? 'Collections'
+                : route === 'list'
+                  ? selectedList?.name || 'Collection'
+                  : route === 'backlog'
+                    ? 'Backlog'
+                    : route === 'history'
+                      ? 'History'
+                      : route === 'statistics'
+                        ? 'Statistics'
+                        : route === 'compare'
+                          ? 'Compare'
+                          : route === 'suggestions'
+                            ? 'Suggestions'
+                            : route === 'settings'
+                              ? 'Settings'
+                              : selectedGame?.title || 'Game';
+
   return (
-    <div className="h-screen w-screen flex bg-[#16181A] text-[#F0F2F4] overflow-hidden">
+    <div className="h-screen w-screen flex launcher-ambient text-[#F2F5F8] overflow-hidden">
       {/* Mobile Drawer Backdrop */}
       {mobileMenuOpen && (
         <div
-          className="fixed inset-0 z-30 bg-black/60 md:hidden"
+          className="fixed inset-0 z-30 bg-black/70 backdrop-blur-[2px] md:hidden"
           onClick={() => setMobileMenuOpen(false)}
         />
       )}
 
-      {/* Fixed Compact LTR Sidebar (icon-only on desktop, drawer with labels on mobile) */}
+      {/* Flagship Glass Launcher Sidebar */}
       <aside
-        className={`fixed md:static inset-y-0 left-0 z-40 flex flex-col bg-[#121416] border-r border-white/[0.08] transition-transform duration-200 shrink-0 w-[200px] md:w-[56px] ${
-          mobileMenuOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'
-        }`}
+        className={`fixed md:relative inset-y-0 left-0 z-40 flex flex-col bg-[#0B0D11]/95 backdrop-blur-xl border-r border-white/[0.06] transition-[transform,width] duration-200 shrink-0 w-[228px] ${
+          sidebarCollapsed ? 'md:w-[64px]' : 'md:w-[228px]'
+        } ${mobileMenuOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'}`}
       >
-        <div className="h-[50px] px-3.5 md:px-0 flex items-center justify-between md:justify-center border-b border-white/[0.08] shrink-0">
+        {/* Seamless border-edge collapse/expand handle */}
+        <button
+          type="button"
+          onClick={() => setSidebarCollapsed((prev) => !prev)}
+          title={sidebarCollapsed ? 'Expand sidebar (Ctrl+B)' : 'Collapse sidebar (Ctrl+B)'}
+          aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          aria-expanded={!sidebarCollapsed}
+          className="hidden md:flex items-center justify-center absolute -right-3 top-[68px] z-30 h-6 w-6 rounded-full bg-[#141820] border border-white/[0.14] text-[#9EA8B5] hover:text-white hover:bg-[#1F252F] hover:border-[#3B93FF]/70 shadow-lg transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3B93FF]"
+        >
+          {sidebarCollapsed ? (
+            <ChevronRight className="w-3.5 h-3.5" />
+          ) : (
+            <ChevronLeft className="w-3.5 h-3.5" />
+          )}
+        </button>
+
+        <div
+          className={`h-[58px] flex items-center border-b border-white/[0.05] shrink-0 ${
+            sidebarCollapsed ? 'px-4 md:px-0 md:justify-center justify-between' : 'px-4 justify-between'
+          }`}
+        >
           <button
             type="button"
             onClick={() => navigate('dashboard')}
-            title="Game Archive"
             aria-label="Game Archive"
-            className="flex items-center gap-2 min-w-0 cursor-pointer"
+            title={sidebarCollapsed ? 'Game Archive' : undefined}
+            className={`flex items-center gap-2.5 min-w-0 cursor-pointer ${
+              sidebarCollapsed ? 'md:justify-center' : ''
+            }`}
           >
-            <div className="w-6 h-6 rounded-md bg-[#24282C] border border-white/[0.1] flex items-center justify-center shrink-0">
-              <Archive className="w-3.5 h-3.5 text-[#F0F2F4]" />
+            <div className="w-7 h-7 rounded-md bg-[#171B22] border border-white/[0.1] flex items-center justify-center shrink-0">
+              <Archive className="w-3.5 h-3.5 text-[#3B93FF]" />
             </div>
-            <span className="md:hidden text-sm font-semibold text-[#F0F2F4] whitespace-nowrap truncate">
+            <span
+              className={`text-[14px] font-semibold tracking-tight text-[#F2F5F8] whitespace-nowrap truncate ${
+                sidebarCollapsed ? 'md:hidden' : ''
+              }`}
+            >
               Game Archive
             </span>
           </button>
           <button
             type="button"
             onClick={() => setMobileMenuOpen(false)}
-            className="md:hidden p-1 text-[#9CA3AC] hover:text-[#F0F2F4] cursor-pointer"
+            className="md:hidden p-1.5 rounded-md text-[#9EA6B2] hover:text-[#F2F5F8] hover:bg-[#171B22] cursor-pointer"
             aria-label="Close menu"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <nav className="flex-1 overflow-y-auto px-2 py-2.5 space-y-0.5">
-          <SidebarItem
-            icon={Home}
-            label="Home"
-            active={
-              route === 'dashboard' ||
-              route === 'favorites' ||
-              route === 'lists' ||
-              route === 'list'
-            }
-            onClick={() => navigate('dashboard')}
-          />
-          <SidebarItem
-            icon={Gamepad2}
-            label="Library"
-            active={route === 'library' || route === 'game'}
-            badge={games.length > 0 ? formatNumber(games.length) : undefined}
-            onClick={() => navigate('library')}
-          />
-          <SidebarItem
-            icon={Layers}
-            label="Franchises"
-            active={route === 'ips' || route === 'ip'}
-            badge={ips.length > 0 ? formatNumber(ips.length) : undefined}
-            onClick={() => navigate('ips')}
-          />
-          <SidebarItem
-            icon={BarChart3}
-            label="Statistics"
-            active={
-              route === 'statistics' ||
-              route === 'history' ||
-              route === 'backlog' ||
-              route === 'compare' ||
-              route === 'suggestions'
-            }
-            badge={backlogGames.length > 0 ? formatNumber(backlogGames.length) : undefined}
-            onClick={() => navigate('statistics')}
-          />
+        <nav className={`flex-1 overflow-y-auto py-3 space-y-4 ${sidebarCollapsed ? 'px-2.5 md:px-2' : 'px-2.5'}`}>
+          <div className="space-y-0.5">
+            <SidebarItem
+              icon={Home}
+              label="Home"
+              collapsed={sidebarCollapsed}
+              active={route === 'dashboard'}
+              onClick={() => navigate('dashboard')}
+            />
+            <SidebarItem
+              icon={Gamepad2}
+              label="Library"
+              collapsed={sidebarCollapsed}
+              active={route === 'library' || route === 'game'}
+              badge={games.length > 0 ? formatNumber(games.length) : undefined}
+              onClick={() => navigate('library')}
+            />
+            <SidebarItem
+              icon={Star}
+              label="Favorites"
+              collapsed={sidebarCollapsed}
+              active={route === 'favorites'}
+              badge={favoriteGames.length > 0 ? formatNumber(favoriteGames.length) : undefined}
+              onClick={() => navigate('favorites')}
+            />
+            <SidebarItem
+              icon={Layers}
+              label="Franchises"
+              collapsed={sidebarCollapsed}
+              active={route === 'ips' || route === 'ip'}
+              badge={ips.length > 0 ? formatNumber(ips.length) : undefined}
+              onClick={() => navigate('ips')}
+            />
+            <SidebarItem
+              icon={Bookmark}
+              label="Collections"
+              collapsed={sidebarCollapsed}
+              active={route === 'lists' || route === 'list'}
+              badge={customLists.length > 0 ? formatNumber(customLists.length) : undefined}
+              onClick={() => navigate('lists')}
+            />
+          </div>
+
+          <div className="border-t border-white/[0.06] pt-3 space-y-0.5">
+            <SidebarItem
+              icon={Clock}
+              label="Backlog"
+              collapsed={sidebarCollapsed}
+              active={route === 'backlog'}
+              badge={backlogGames.length > 0 ? formatNumber(backlogGames.length) : undefined}
+              onClick={() => navigate('backlog')}
+            />
+            <SidebarItem
+              icon={BarChart3}
+              label="Statistics"
+              collapsed={sidebarCollapsed}
+              active={route === 'statistics' || route === 'history' || route === 'compare'}
+              onClick={() => navigate('statistics')}
+            />
+            <SidebarItem
+              icon={Compass}
+              label="Suggestions"
+              collapsed={sidebarCollapsed}
+              active={route === 'suggestions'}
+              onClick={() => navigate('suggestions')}
+            />
+          </div>
         </nav>
 
-        <div className="p-2 border-t border-white/[0.08] shrink-0">
+        <div className={`border-t border-white/[0.07] shrink-0 space-y-2 py-2.5 ${sidebarCollapsed ? 'px-2.5 md:px-2' : 'px-2.5'}`}>
+          <div
+            className={`px-2.5 flex items-center justify-between text-[11px] font-num text-[#6C7480] ${
+              sidebarCollapsed ? 'md:hidden' : ''
+            }`}
+          >
+            <span>{formatNumber(games.length)} games</span>
+            <span>{formatNumber(totalLoggedHours, 0)}h</span>
+          </div>
           <SidebarItem
             icon={Settings}
             label="Settings"
+            collapsed={sidebarCollapsed}
             active={route === 'settings'}
             onClick={() => navigate('settings')}
           />
@@ -1896,48 +2566,51 @@ export default function App() {
 
       {/* Main Column */}
       <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden">
-        <header className="relative h-[50px] px-4 sm:px-5 flex items-center justify-between gap-3 bg-[#16181A]/90 backdrop-blur-md border-b border-white/[0.08] shrink-0 z-20">
-          <div className="flex items-center gap-2.5 flex-1 min-w-0 max-w-md">
+        <header className="relative h-[58px] px-4 sm:px-6 flex items-center justify-between gap-4 bg-[#090B0E]/72 backdrop-blur-xl border-b border-white/[0.05] shrink-0 z-20">
+          <div className="flex items-center gap-2.5 min-w-0 shrink-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              className="md:hidden p-2 rounded-md text-[#9CA3AC] hover:text-[#F0F2F4] hover:bg-[#1D2023] cursor-pointer"
+              className="md:hidden h-8 w-8 -ml-1 inline-flex items-center justify-center rounded-lg text-[#9EA8B5] hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer"
               aria-label="Open menu"
             >
               <Menu className="w-4 h-4" />
             </button>
+            <span className="hidden md:inline-block font-display text-[15px] font-semibold tracking-tight text-[#F2F5F8] whitespace-nowrap truncate max-w-[220px]">
+              {activePageTitle}
+            </span>
+          </div>
 
-            <div className="relative flex-1 min-w-0">
-              <Search className="w-3.5 h-3.5 text-[#6E7681] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                ref={searchInputRef}
-                type="text"
-                value={searchQuery}
-                onChange={(e) => {
-                  const v = e.target.value;
-                  setSearchQuery(v);
-                  if (v.trim() && route !== 'library') {
-                    navigate('library');
-                  }
-                }}
-                placeholder="Search library..."
-                className="w-full bg-[#1D2023] border border-white/[0.08] rounded-md pl-9 pr-9 py-1.5 text-xs text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#5B9BF0] transition-colors"
-              />
-              {searchQuery ? (
-                <button
-                  type="button"
-                  onClick={() => setSearchQuery('')}
-                  aria-label="Clear search"
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#6E7681] hover:text-[#F0F2F4] cursor-pointer"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              ) : (
-                <kbd className="hidden sm:inline-flex items-center justify-center absolute right-2.5 top-1/2 -translate-y-1/2 px-1.5 py-0.5 text-[10px] font-num text-[#6E7681] border border-white/[0.08] rounded pointer-events-none">
-                  /
-                </kbd>
-              )}
-            </div>
+          <div className="relative flex-1 min-w-0 max-w-lg">
+            <Search className="w-3.5 h-3.5 text-[#687382] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              ref={searchInputRef}
+              type="text"
+              value={searchQuery}
+              onChange={(e) => {
+                const v = e.target.value;
+                setSearchQuery(v);
+                if (v.trim() && route !== 'library') {
+                  navigate('library');
+                }
+              }}
+              placeholder="Search library, studio, or tag..."
+              className="w-full h-9 bg-white/[0.05] hover:bg-white/[0.07] focus:bg-[#111419] border border-white/[0.07] rounded-xl pl-10 pr-9 text-xs text-[#F2F5F8] placeholder-[#687382] focus:outline-none focus:border-[#3B93FF] transition-colors"
+            />
+            {searchQuery ? (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                aria-label="Clear search"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 rounded text-[#687382] hover:text-white cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            ) : (
+              <kbd className="hidden sm:inline-flex items-center justify-center absolute right-2.5 top-1/2 -translate-y-1/2 px-1.5 py-0.5 text-[10px] font-num text-[#687382] border border-white/[0.09] rounded-md pointer-events-none">
+                /
+              </kbd>
+            )}
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
@@ -1945,7 +2618,7 @@ export default function App() {
               type="button"
               onClick={() => openAddGame()}
               title="Add game (Alt+N)"
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md text-xs font-semibold btn-primary cursor-pointer whitespace-nowrap"
+              className="h-9 inline-flex items-center gap-1.5 px-4 rounded-xl text-xs font-semibold btn-primary cursor-pointer whitespace-nowrap"
             >
               <Plus className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Add Game</span>
@@ -1965,13 +2638,13 @@ export default function App() {
             >
               <div className="hidden lg:block w-[212px] h-[420px] shrink-0 rounded-lg bg-[#121416] border border-white/[0.06]" />
               <div className="flex-1 min-w-0 space-y-4">
-                <div className="h-[208px] rounded-lg bg-[#1D2023] border border-white/[0.06]" />
+                <div className="h-[208px] rounded-lg bg-[#111419] border border-white/[0.06]" />
                 <div className="flex gap-3 overflow-hidden">
-                  <div className="w-[256px] h-[174px] shrink-0 rounded-md bg-[#1D2023] border border-white/[0.06]" />
+                  <div className="w-[256px] h-[174px] shrink-0 rounded-md bg-[#111419] border border-white/[0.06]" />
                   {[0, 1, 2, 3].map((i) => (
                     <div
                       key={i}
-                      className="w-[116px] h-[174px] shrink-0 rounded-md bg-[#1D2023] border border-white/[0.06]"
+                      className="w-[116px] h-[174px] shrink-0 rounded-md bg-[#111419] border border-white/[0.06]"
                     />
                   ))}
                 </div>
@@ -1979,16 +2652,16 @@ export default function App() {
             </div>
           ) : (
             <>
-              {/* HOME / DASHBOARD — Steam Library Home–inspired calm catalog */}
+              {/* HOME / DASHBOARD — Full-Bleed Cinematic Game Launcher Canvas */}
               {route === 'dashboard' && (
-                <div className="animate-fade-up pb-8 max-w-[1360px] mx-auto">
+                <div className="animate-fade-up pb-12">
                   {games.length === 0 ? (
-                    <div className="rounded-lg bg-[#1D2023] border border-white/[0.08] p-8 sm:p-12 text-center space-y-4 mt-2">
-                      <div className="space-y-2 max-w-md mx-auto">
-                        <h1 className="text-2xl font-bold text-[#F0F2F4]">
+                    <div className="max-w-[760px] mx-auto rounded-2xl bg-[#111419]/90 border border-white/[0.07] p-10 sm:p-14 text-center space-y-5 mt-8 shadow-2xl">
+                      <div className="space-y-2.5 max-w-md mx-auto">
+                        <h1 className="font-display text-3xl font-bold tracking-tight text-[#F2F5F8]">
                           Your personal game archive
                         </h1>
-                        <p className="text-sm text-[#9CA3AC] leading-6">
+                        <p className="text-sm text-[#9EA8B5] leading-6">
                           Catalog titles, developers, ownership formats, sessions, ratings,
                           and reference links offline on your device.
                         </p>
@@ -1997,416 +2670,327 @@ export default function App() {
                         <button
                           type="button"
                           onClick={() => openAddGame()}
-                          className="inline-flex items-center gap-1.5 px-5 py-2 rounded-md text-xs font-semibold btn-primary cursor-pointer"
+                          className="h-10 inline-flex items-center gap-1.5 px-5 rounded-xl text-xs font-semibold btn-primary cursor-pointer"
                         >
-                          <Plus className="w-3.5 h-3.5" />
+                          <Plus className="w-4 h-4" />
                           Add First Game
                         </button>
                         <button
                           type="button"
                           onClick={() => void handleLoadSample()}
-                          className="px-4 py-2 rounded-md text-xs font-medium text-[#D1D5DB] hover:text-[#F0F2F4] bg-[#24282C] hover:bg-[#2C3036] border border-white/[0.08] transition-colors cursor-pointer"
+                          className="h-10 px-5 rounded-xl text-xs font-medium text-[#D8DEE6] hover:text-white bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.1] transition-colors cursor-pointer"
                         >
                           Load Sample Archive
                         </button>
                       </div>
                     </div>
                   ) : (
-                    <div className="flex gap-4 items-start">
-                      {/* Left Steam-style Quick Game Rail */}
-                      <aside
-                        aria-label="Quick game list"
-                        className="hidden lg:flex flex-col w-[212px] shrink-0 bg-[#121416] border border-white/[0.08] rounded-lg overflow-hidden sticky top-0 max-h-[calc(100vh-86px)]"
-                      >
-                        <div className="p-2 border-b border-white/[0.08] flex items-center gap-1.5">
-                          <div className="relative flex-1 min-w-0">
-                            <Search className="w-3 h-3 text-[#6E7681] absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
-                            <input
-                              type="text"
-                              value={homeGameFilter}
-                              onChange={(e) => setHomeGameFilter(e.target.value)}
-                              placeholder="Filter games..."
-                              className="w-full bg-[#1D2023] border border-white/[0.08] rounded pl-6 pr-6 py-1 text-[11px] text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#5B9BF0]"
+                    <div>
+                      {/* Full-bleed edge-to-edge Spotlight Hero melting directly into #090B0E */}
+                      {featuredGame && (
+                        <section className="hero-surface relative -mx-4 sm:-mx-5 -mt-4 overflow-hidden min-h-[380px] sm:min-h-[430px] flex flex-col justify-end">
+                          {(featuredGame.background || featuredGame.cover) && (
+                            <img
+                              key={featuredGame.id}
+                              src={featuredGame.background || featuredGame.cover}
+                              alt=""
+                              aria-hidden="true"
+                              decoding="async"
+                              referrerPolicy="no-referrer"
+                              className="absolute inset-0 w-full h-full object-cover opacity-55 transition-opacity duration-500 pointer-events-none"
                             />
-                            {homeGameFilter && (
+                          )}
+                          <div className="hero-overlay-t absolute inset-0" />
+                          <div className="hero-overlay-r absolute inset-0" />
+
+                          <div className="relative max-w-[1400px] w-full mx-auto px-4 sm:px-7 pt-14 pb-8 grid grid-cols-1 lg:grid-cols-[1fr_276px] gap-8 items-end">
+                            <div className="flex items-end gap-6 min-w-0">
                               <button
                                 type="button"
-                                onClick={() => setHomeGameFilter('')}
-                                aria-label="Clear filter"
-                                className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[#6E7681] hover:text-[#F0F2F4] cursor-pointer"
+                                onClick={() => navigate('game', { gameId: featuredGame.id })}
+                                aria-label={`Open ${featuredGame.title}`}
+                                className="hidden sm:block shrink-0 rounded-xl overflow-hidden ring-1 ring-white/[0.16] shadow-[0_28px_64px_-12px_rgba(0,0,0,0.9)] hover:ring-white/40 transition-all cursor-pointer"
                               >
-                                <X className="w-3 h-3" />
-                              </button>
-                            )}
-                          </div>
-                        </div>
-
-                        <div className="flex-1 overflow-y-auto p-1.5 space-y-2">
-                          {homeQuickList.total === 0 ? (
-                            <div className="px-2 py-6 text-center text-[11px] text-[#6E7681]">
-                              No matches
-                            </div>
-                          ) : (
-                            <>
-                              {homeQuickList.favorites.length > 0 && (
-                                <div className="space-y-0.5">
-                                  <div className="px-1.5 py-1 flex items-center justify-between text-[11px] font-medium text-[#6E7681]">
-                                    <span>Favorites</span>
-                                    <span className="font-num font-normal">
-                                      {homeQuickList.favorites.length}
-                                    </span>
-                                  </div>
-                                  {homeQuickList.favorites.map((g) => {
-                                    const hrs = gameHoursMap.get(g.id) || 0;
-                                    const isFeatured = featuredGame?.id === g.id;
-                                    return (
-                                      <button
-                                        key={`ql-fav-${g.id}`}
-                                        type="button"
-                                        onClick={() => navigate('game', { gameId: g.id })}
-                                        onContextMenu={(e) => handleContextMenu(e, g)}
-                                        className={`w-full flex items-center gap-2 px-1.5 py-1 rounded text-left transition-colors cursor-pointer ${
-                                          isFeatured
-                                            ? 'bg-[#24282C] text-[#F0F2F4] ring-1 ring-inset ring-[#5B9BF0]/30'
-                                            : 'text-[#D1D5DB] hover:bg-[#1D2023] hover:text-[#F0F2F4]'
-                                        }`}
-                                      >
-                                        <CoverArt
-                                          title={g.title}
-                                          src={g.cover}
-                                          className="w-4 h-6 rounded-[2px] shrink-0"
-                                          placeholderTextClass="text-[7px]"
-                                        />
-                                        <span className="text-[11px] truncate flex-1">
-                                          {g.title}
-                                        </span>
-                                        {hrs > 0 ? (
-                                          <span className="text-[10px] font-num text-[#6E7681] shrink-0">
-                                            {formatNumber(hrs, hrs >= 10 ? 0 : 1)}h
-                                          </span>
-                                        ) : (
-                                          <Star className="w-2.5 h-2.5 text-[#E3B864] fill-[#E3B864] shrink-0" />
-                                        )}
-                                      </button>
-                                    );
-                                  })}
-                                </div>
-                              )}
-
-                              {homeQuickList.others.length > 0 && (
-                                <div className="space-y-0.5">
-                                  <div className="px-1.5 py-1 flex items-center justify-between text-[11px] font-medium text-[#6E7681]">
-                                    <span>All Games</span>
-                                    <span className="font-num font-normal">
-                                      {homeQuickList.others.length}
-                                    </span>
-                                  </div>
-                                  {homeQuickList.others.map((g) => {
-                                    const hrs = gameHoursMap.get(g.id) || 0;
-                                    const isFeatured = featuredGame?.id === g.id;
-                                    const statusTag =
-                                      g.status === 'playing'
-                                        ? { text: 'Playing', cls: 'text-[#7AB0F5]' }
-                                        : g.status === 'completed'
-                                          ? { text: 'Done', cls: 'text-[#7AC491]' }
-                                          : null;
-                                    return (
-                                      <button
-                                        key={`ql-${g.id}`}
-                                        type="button"
-                                        onClick={() => navigate('game', { gameId: g.id })}
-                                        onContextMenu={(e) => handleContextMenu(e, g)}
-                                        className={`w-full flex items-center gap-2 px-1.5 py-1 rounded text-left transition-colors cursor-pointer ${
-                                          isFeatured
-                                            ? 'bg-[#24282C] text-[#F0F2F4] ring-1 ring-inset ring-[#5B9BF0]/30'
-                                            : 'text-[#9CA3AC] hover:bg-[#1D2023] hover:text-[#F0F2F4]'
-                                        }`}
-                                      >
-                                        <CoverArt
-                                          title={g.title}
-                                          src={g.cover}
-                                          className="w-4 h-6 rounded-[2px] shrink-0"
-                                          placeholderTextClass="text-[7px]"
-                                        />
-                                        <span className="text-[11px] truncate flex-1">
-                                          {g.title}
-                                        </span>
-                                        {hrs > 0 ? (
-                                          <span className="text-[10px] font-num text-[#6E7681] shrink-0">
-                                            {formatNumber(hrs, hrs >= 10 ? 0 : 1)}h
-                                          </span>
-                                        ) : (
-                                          statusTag && (
-                                            <span
-                                              className={`text-[10px] shrink-0 ${statusTag.cls}`}
-                                            >
-                                              {statusTag.text}
-                                            </span>
-                                          )
-                                        )}
-                                      </button>
-                                    );
-                                  })}
-                                </div>
-                              )}
-                            </>
-                          )}
-                        </div>
-
-                        <div className="px-2.5 py-1.5 border-t border-white/[0.08] flex items-center justify-between text-[10px] font-num text-[#6E7681]">
-                          <span>{formatNumber(games.length)} titles</span>
-                          <span>{formatNumber(totalLoggedHours, 0)}h logged</span>
-                        </div>
-                      </aside>
-
-                      {/* Right Steam Library Home Canvas */}
-                      <div className="flex-1 min-w-0 space-y-4">
-                        {/* Spotlight Hero + Attached Stats Strip */}
-                        <section className="rounded-lg border border-white/[0.08] overflow-hidden bg-[#1D2023]">
-                          {featuredGame && (
-                            <div className="relative min-h-[168px] flex items-end overflow-hidden">
-                              {(featuredGame.background || featuredGame.cover) && (
-                                <img
-                                  src={featuredGame.background || featuredGame.cover}
-                                  alt=""
-                                  aria-hidden="true"
-                                  decoding="async"
-                                  referrerPolicy="no-referrer"
-                                  className="absolute inset-0 w-full h-full object-cover opacity-35 pointer-events-none"
+                                <CoverArt
+                                  title={featuredGame.title}
+                                  src={featuredGame.cover}
+                                  className="w-[126px] md:w-[148px] aspect-[2/3]"
                                 />
-                              )}
-                              <div className="absolute inset-0 bg-gradient-to-t from-[#1D2023] via-[#1D2023]/65 to-[#16181A]/20" />
-                              <div className="absolute inset-0 bg-gradient-to-r from-[#16181A]/85 via-transparent to-transparent" />
+                              </button>
 
-                              <div className="relative p-4 flex flex-col sm:flex-row sm:items-end justify-between gap-3.5 w-full">
-                                <div className="flex items-end gap-3.5 min-w-0">
-                                  <button
-                                    type="button"
-                                    onClick={() => navigate('game', { gameId: featuredGame.id })}
-                                    aria-label={`Open ${featuredGame.title}`}
-                                    className="hidden sm:block shrink-0 rounded overflow-hidden border border-white/[0.14] hover:border-white/35 transition-colors cursor-pointer"
+                              <div className="flex-1 min-w-0 space-y-3">
+                                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+                                  <span
+                                    className={`font-semibold ${
+                                      STATUS_META[featuredGame.status].textClass
+                                    }`}
                                   >
-                                    <CoverArt
-                                      title={featuredGame.title}
-                                      src={featuredGame.cover}
-                                      className="w-[78px] aspect-[2/3]"
-                                    />
-                                  </button>
-                                  <div className="space-y-1 min-w-0">
-                                    <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                                      <span
-                                        className={`font-medium ${
-                                          STATUS_META[featuredGame.status].textClass
-                                        }`}
-                                      >
-                                        {STATUS_META[featuredGame.status].label}
+                                    {STATUS_META[featuredGame.status].label}
+                                  </span>
+                                  {featuredGame.releaseYear && (
+                                    <>
+                                      <span className="text-[#687382]" aria-hidden="true">·</span>
+                                      <span className="text-[#C5CEDB] font-num">
+                                        {featuredGame.releaseYear}
                                       </span>
-                                      {featuredGame.releaseYear && (
-                                        <>
-                                          <span className="text-[#6E7681]" aria-hidden="true">·</span>
-                                          <span className="text-[#9CA3AC] font-num">
-                                            {featuredGame.releaseYear}
-                                          </span>
-                                        </>
-                                      )}
-                                      {featuredGame.platforms.length > 0 && (
-                                        <>
-                                          <span className="text-[#6E7681]" aria-hidden="true">·</span>
-                                          <span className="text-[#9CA3AC] truncate max-w-[200px]">
-                                            {featuredGame.platforms.join(', ')}
-                                          </span>
-                                        </>
-                                      )}
-                                    </div>
-                                    <h1 className="text-xl sm:text-2xl font-bold text-[#F0F2F4] tracking-tight truncate">
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          navigate('game', { gameId: featuredGame.id })
-                                        }
-                                        className="text-left hover:text-white transition-colors truncate max-w-full cursor-pointer"
-                                      >
-                                        {featuredGame.title}
-                                      </button>
-                                    </h1>
-                                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-[#9CA3AC]">
-                                      <span>
-                                        Hours{' '}
-                                        <strong className="font-num text-[#F0F2F4] font-semibold">
-                                          {formatNumber(gameHoursMap.get(featuredGame.id) || 0, 1)}h
-                                        </strong>
+                                    </>
+                                  )}
+                                  {featuredGame.developer && (
+                                    <>
+                                      <span className="text-[#687382]" aria-hidden="true">·</span>
+                                      <span className="text-[#C5CEDB] truncate max-w-[220px]">
+                                        {featuredGame.developer}
                                       </span>
-                                      {featuredGame.personalScore != null && (
-                                        <span>
-                                          Score{' '}
-                                          <strong className="font-num text-[#F0F2F4] font-semibold">
-                                            {formatNumber(featuredGame.personalScore, 1)} / 10
-                                          </strong>
-                                        </span>
-                                      )}
-                                      {featuredGame.developer && (
-                                        <span className="truncate max-w-[200px]">
-                                          {featuredGame.developer}
-                                        </span>
-                                      )}
-                                      <span className="text-[#6E7681]">
-                                        Updated {timeAgo(featuredGame.updatedAt)}
+                                    </>
+                                  )}
+                                  {featuredGame.platforms.length > 0 && (
+                                    <>
+                                      <span className="text-[#687382]" aria-hidden="true">·</span>
+                                      <span className="text-[#9EA8B5] truncate max-w-[240px]">
+                                        {featuredGame.platforms.slice(0, 3).join(', ')}
                                       </span>
-                                    </div>
-                                  </div>
+                                    </>
+                                  )}
                                 </div>
 
-                                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                                <h1 className="font-display text-3xl sm:text-4xl lg:text-[42px] font-bold text-white tracking-[-0.03em] leading-[1.06]">
                                   <button
                                     type="button"
                                     onClick={() => navigate('game', { gameId: featuredGame.id })}
-                                    className="px-3.5 py-1.5 rounded-md text-xs font-semibold btn-primary cursor-pointer"
+                                    className="text-left hover:text-[#EAF2FF] transition-colors line-clamp-2 cursor-pointer"
                                   >
-                                    Open
+                                    {featuredGame.title}
+                                  </button>
+                                </h1>
+
+                                {featuredGame.notes?.trim() && (
+                                  <p className="text-xs sm:text-[13px] text-[#C5CEDB]/90 leading-relaxed line-clamp-2 max-w-xl">
+                                    {featuredGame.notes.trim()}
+                                  </p>
+                                )}
+
+                                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#9EA8B5]">
+                                  <span>
+                                    Hours{' '}
+                                    <strong className="font-num text-white font-semibold">
+                                      {formatNumber(gameHoursMap.get(featuredGame.id) || 0, 1)}h
+                                    </strong>
+                                  </span>
+                                  {featuredGame.personalScore != null && (
+                                    <span>
+                                      Score{' '}
+                                      <strong className="font-num text-white font-semibold">
+                                        {formatNumber(featuredGame.personalScore, 1)} / 10
+                                      </strong>
+                                    </span>
+                                  )}
+                                  <span className="text-[#687382]">
+                                    Updated {timeAgo(featuredGame.updatedAt)}
+                                  </span>
+                                </div>
+
+                                <div className="flex flex-wrap items-center gap-2.5 pt-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => navigate('game', { gameId: featuredGame.id })}
+                                    className="h-10 inline-flex items-center gap-2 px-5 rounded-xl text-xs font-semibold btn-primary cursor-pointer whitespace-nowrap"
+                                  >
+                                    Open Game
+                                    <ArrowUpRight className="w-3.5 h-3.5" />
                                   </button>
                                   <button
                                     type="button"
                                     onClick={() => openLogSession(featuredGame)}
-                                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-md text-xs font-medium bg-[#24282C]/90 hover:bg-[#2C3036] text-[#F0F2F4] border border-white/[0.1] cursor-pointer"
+                                    className="h-10 inline-flex items-center gap-1.5 px-4 rounded-xl text-xs font-medium bg-white/[0.08] hover:bg-white/[0.15] backdrop-blur-md text-white border border-white/[0.12] transition-colors cursor-pointer whitespace-nowrap"
                                   >
                                     <Plus className="w-3.5 h-3.5" />
-                                    Log
+                                    Log Session
                                   </button>
                                   <button
                                     type="button"
                                     disabled={quickLoggingId === featuredGame.id}
                                     onClick={() => void handleQuickLogHour(featuredGame)}
                                     title="Quick log +1h today"
-                                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-num font-medium border transition-colors cursor-pointer btn-press disabled:opacity-60 ${
+                                    className={`h-10 inline-flex items-center gap-1 px-3.5 rounded-xl text-xs font-num font-semibold border backdrop-blur-md transition-colors cursor-pointer btn-press disabled:opacity-60 whitespace-nowrap ${
                                       quickLoggedId === featuredGame.id
-                                        ? 'bg-[#1E2E24] border-[#5FB37A]/40 text-[#7AC491]'
-                                        : 'bg-[#24282C]/90 hover:bg-[#2C3036] text-[#D1D5DB] border-white/[0.1]'
+                                        ? 'bg-[#173022]/90 border-[#5FB37A]/50 text-[#7AD497]'
+                                        : 'bg-white/[0.06] hover:bg-white/[0.13] text-[#E4E9F0] border-white/[0.12]'
                                     }`}
                                   >
                                     {quickLoggedId === featuredGame.id ? (
                                       <>
-                                        <Check className="w-3 h-3" />
+                                        <Check className="w-3.5 h-3.5" />
                                         +1h
                                       </>
                                     ) : (
                                       '+1h'
                                     )}
                                   </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleToggleFavorite(featuredGame)}
+                                    title={featuredGame.isFavorite ? 'Remove from Favorites' : 'Add to Favorites'}
+                                    aria-label={featuredGame.isFavorite ? 'Remove from Favorites' : 'Add to Favorites'}
+                                    className={`h-10 w-10 inline-flex items-center justify-center rounded-xl border backdrop-blur-md transition-colors cursor-pointer ${
+                                      featuredGame.isFavorite
+                                        ? 'bg-[#E3B864]/18 border-[#E3B864]/45 text-[#E8C272]'
+                                        : 'bg-white/[0.06] hover:bg-white/[0.13] text-[#9EA8B5] hover:text-white border-white/[0.12]'
+                                    }`}
+                                  >
+                                    <Star className={`w-4 h-4 ${featuredGame.isFavorite ? 'fill-[#E8C272]' : ''}`} />
+                                  </button>
                                 </div>
                               </div>
                             </div>
-                          )}
 
-                          {/* Attached Steam-style Stats Strip */}
-                          <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 border-t border-white/[0.08] bg-[#191C1F] text-xs">
-                            <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setStatusFilter('all');
-                                  navigate('library');
-                                }}
-                                className="flex items-baseline gap-1.5 hover:text-white transition-colors cursor-pointer"
-                              >
-                                <span className="font-num font-semibold text-[#F0F2F4]">
-                                  {formatNumber(games.length)}
-                                </span>
-                                <span className="text-[11px] text-[#6E7681]">Titles</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setStatusFilter('completed');
-                                  navigate('library');
-                                }}
-                                className="flex items-baseline gap-1.5 hover:opacity-90 transition-opacity cursor-pointer"
-                              >
-                                <span className="font-num font-semibold text-[#7AC491]">
-                                  {formatNumber(statusCounts.completed)}
-                                </span>
-                                <span className="text-[11px] text-[#6E7681]">Completed</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => navigate('backlog')}
-                                className="flex items-baseline gap-1.5 hover:text-white transition-colors cursor-pointer"
-                              >
-                                <span className="font-num font-semibold text-[#F0F2F4]">
-                                  {formatNumber(backlogGames.length)}
-                                </span>
-                                <span className="text-[11px] text-[#6E7681]">Backlog</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => navigate('history')}
-                                className="flex items-baseline gap-1.5 hover:text-white transition-colors cursor-pointer"
-                              >
-                                <span className="font-num font-semibold text-[#F0F2F4]">
-                                  {formatNumber(totalLoggedHours, 1)}h
-                                </span>
-                                <span className="text-[11px] text-[#6E7681]">Logged</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => navigate('statistics')}
-                                className="flex items-baseline gap-1.5 hover:text-white transition-colors cursor-pointer"
-                              >
-                                <span className="font-num font-semibold text-[#F0F2F4]">
-                                  {avgArchiveScore != null
-                                    ? formatNumber(avgArchiveScore, 1)
-                                    : '—'}
-                                </span>
-                                <span className="text-[11px] text-[#6E7681]">Avg Score</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => navigate('favorites')}
-                                className="flex items-baseline gap-1.5 hover:opacity-90 transition-opacity cursor-pointer"
-                              >
-                                <span className="font-num font-semibold text-[#E3B864]">
-                                  {formatNumber(favoriteGames.length)}
-                                </span>
-                                <span className="text-[11px] text-[#6E7681]">Favorites</span>
-                              </button>
-                            </div>
-
-                            <div className="flex items-center gap-3 shrink-0">
-                              {backlogGames.length > 0 && (
-                                <button
-                                  type="button"
-                                  onClick={pickRandomBacklog}
-                                  className="inline-flex items-center gap-1 text-[11px] text-[#9CA3AC] hover:text-[#F0F2F4] cursor-pointer"
-                                >
-                                  <Shuffle className="w-3 h-3" />
-                                  Pick Random
-                                </button>
-                              )}
-                              <button
-                                type="button"
-                                onClick={() => navigate('statistics')}
-                                className="text-[11px] font-medium text-[#7AB0F5] hover:underline cursor-pointer"
-                              >
-                                Statistics
-                              </button>
+                            {/* Floating Glass Spotlight Switcher Filmstrip */}
+                            <div className="flex flex-row lg:flex-col gap-2 overflow-x-auto lg:overflow-y-auto pb-1 lg:pb-0">
+                              {spotlightCandidates.map((cand) => {
+                                const isActive = cand.id === featuredGame.id;
+                                const hrs = gameHoursMap.get(cand.id) || 0;
+                                return (
+                                  <button
+                                    key={`spot-${cand.id}`}
+                                    type="button"
+                                    onClick={() => setSpotlightGameId(cand.id)}
+                                    onDoubleClick={() => navigate('game', { gameId: cand.id })}
+                                    className={`relative flex items-center gap-3 p-2 rounded-xl text-left transition-all cursor-pointer shrink-0 lg:shrink min-w-[180px] lg:min-w-0 backdrop-blur-md ${
+                                      isActive
+                                        ? 'bg-white/[0.12] text-white ring-1 ring-inset ring-white/[0.18] shadow-lg'
+                                        : 'bg-[#090B0E]/45 text-[#B4BDC9] hover:bg-white/[0.08] hover:text-white ring-1 ring-inset ring-white/[0.06]'
+                                    }`}
+                                  >
+                                    {isActive && (
+                                      <span
+                                        aria-hidden="true"
+                                        className="hidden lg:block absolute left-0 top-1/2 -translate-y-1/2 w-[3px] h-6 rounded-full bg-[#3B93FF]"
+                                      />
+                                    )}
+                                    <CoverArt
+                                      title={cand.title}
+                                      src={cand.cover}
+                                      className="w-10 h-[54px] rounded-lg shrink-0 ring-1 ring-white/[0.08]"
+                                      placeholderTextClass="text-[9px]"
+                                    />
+                                    <div className="min-w-0 flex-1 space-y-0.5">
+                                      <div className="text-xs font-semibold truncate">
+                                        {cand.title}
+                                      </div>
+                                      <div className="text-[11px] text-[#8E99A8] font-num truncate">
+                                        {hrs > 0
+                                          ? `${formatNumber(hrs, hrs >= 10 ? 0 : 1)}h`
+                                          : STATUS_META[cand.status].label}
+                                      </div>
+                                    </div>
+                                  </button>
+                                );
+                              })}
                             </div>
                           </div>
                         </section>
+                      )}
 
-                        {/* Steam Shelf 1: Recent Games (Wide Lead Card + Portrait Cards) */}
-                        <section className="space-y-2">
-                          <div className="flex items-center justify-between border-b border-white/[0.06] pb-1.5">
-                            <h2 className="text-xs font-semibold text-[#D1D5DB]">
+                      {/* Open Hairline Metric Band + Shelves */}
+                      <div className="max-w-[1400px] mx-auto px-0 sm:px-2 space-y-9 mt-2">
+                        <section className="flex flex-wrap items-center justify-between gap-4 py-4 border-y border-white/[0.06]">
+                          <div className="grid grid-cols-3 sm:grid-cols-6 gap-x-8 gap-y-4 flex-1 min-w-0">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setStatusFilter('all');
+                                navigate('library');
+                              }}
+                              className="text-left group cursor-pointer"
+                            >
+                              <div className="font-num text-xl sm:text-2xl font-bold text-[#F2F5F8] group-hover:text-[#3B93FF] transition-colors">
+                                {formatNumber(games.length)}
+                              </div>
+                              <div className="text-[11px] text-[#687382] mt-0.5">Titles</div>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setStatusFilter('completed');
+                                navigate('library');
+                              }}
+                              className="text-left group cursor-pointer"
+                            >
+                              <div className="font-num text-xl sm:text-2xl font-bold text-[#7AD497] group-hover:brightness-110 transition-all">
+                                {formatNumber(statusCounts.completed)}
+                              </div>
+                              <div className="text-[11px] text-[#687382] mt-0.5">Completed</div>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => navigate('backlog')}
+                              className="text-left group cursor-pointer"
+                            >
+                              <div className="font-num text-xl sm:text-2xl font-bold text-[#F2F5F8] group-hover:text-[#3B93FF] transition-colors">
+                                {formatNumber(backlogGames.length)}
+                              </div>
+                              <div className="text-[11px] text-[#687382] mt-0.5">Backlog</div>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => navigate('history')}
+                              className="text-left group cursor-pointer"
+                            >
+                              <div className="font-num text-xl sm:text-2xl font-bold text-[#F2F5F8] group-hover:text-[#3B93FF] transition-colors">
+                                {formatNumber(totalLoggedHours, 0)}h
+                              </div>
+                              <div className="text-[11px] text-[#687382] mt-0.5">Logged</div>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => navigate('statistics')}
+                              className="text-left group cursor-pointer"
+                            >
+                              <div className="font-num text-xl sm:text-2xl font-bold text-[#F2F5F8] group-hover:text-[#3B93FF] transition-colors">
+                                {avgArchiveScore != null
+                                  ? formatNumber(avgArchiveScore, 1)
+                                  : '—'}
+                              </div>
+                              <div className="text-[11px] text-[#687382] mt-0.5">Avg Score</div>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => navigate('favorites')}
+                              className="text-left group cursor-pointer"
+                            >
+                              <div className="font-num text-xl sm:text-2xl font-bold text-[#E8C272] group-hover:brightness-110 transition-all">
+                                {formatNumber(favoriteGames.length)}
+                              </div>
+                              <div className="text-[11px] text-[#687382] mt-0.5">Favorites</div>
+                            </button>
+                          </div>
+
+                          {backlogGames.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={pickRandomBacklog}
+                              className="h-9 inline-flex items-center gap-2 px-4 rounded-xl text-xs font-medium text-[#E4E9F0] bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.09] transition-colors cursor-pointer shrink-0"
+                            >
+                              <Shuffle className="w-3.5 h-3.5 text-[#3B93FF]" />
+                              Pick Random
+                            </button>
+                          )}
+                        </section>
+
+                        {/* Shelf 1: Recent Games (Widescreen Lead Card + Gallery Portrait Cards) */}
+                        <section className="space-y-3.5">
+                          <div className="flex items-center justify-between">
+                            <h2 className="font-display text-lg font-bold tracking-tight text-[#F2F5F8]">
                               Recent Games
                             </h2>
                             <button
                               type="button"
                               onClick={() => navigate('library')}
-                              className="text-[11px] text-[#9CA3AC] hover:text-[#F0F2F4] cursor-pointer"
+                              className="text-xs text-[#9EA8B5] hover:text-white transition-colors cursor-pointer"
                             >
                               View library
                             </button>
                           </div>
-                          <div className="flex gap-2.5 overflow-x-auto pb-1 -mx-1 px-1 snap-x snap-mandatory">
+                          <div className="flex gap-3.5 overflow-x-auto pb-2 -mx-1 px-1 snap-x snap-mandatory">
                             {recentGames[0] && (() => {
                               const lead = recentGames[0];
                               const leadHrs = gameHoursMap.get(lead.id) || 0;
@@ -2425,16 +3009,16 @@ export default function App() {
                                     }
                                   }}
                                   onContextMenu={(e) => handleContextMenu(e, lead)}
-                                  className="group relative w-[256px] shrink-0 snap-start cursor-pointer select-none rounded-md focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#5B9BF0] focus-visible:ring-offset-2 focus-visible:ring-offset-[#16181A]"
+                                  className="group relative w-[336px] shrink-0 snap-start cursor-pointer select-none rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3B93FF] focus-visible:ring-offset-2 focus-visible:ring-offset-[#090B0E]"
                                 >
-                                  <div className="relative h-[174px] rounded-md overflow-hidden border border-white/[0.08] group-hover:border-white/25 card-lift bg-[#1D2023]">
+                                  <div className="relative h-[204px] rounded-xl overflow-hidden ring-1 ring-white/[0.08] group-hover:ring-white/[0.24] card-lift bg-[#111419]">
                                     {(lead.background || lead.cover) ? (
                                       <img
                                         src={lead.background || lead.cover}
                                         alt={lead.title}
                                         decoding="async"
                                         referrerPolicy="no-referrer"
-                                        className="w-full h-full object-cover transition-transform duration-200 group-hover:scale-[1.03]"
+                                        className="poster-img w-full h-full object-cover"
                                       />
                                     ) : (
                                       <CoverArt
@@ -2443,56 +3027,58 @@ export default function App() {
                                         placeholderTextClass="text-2xl"
                                       />
                                     )}
-                                    <div className="absolute inset-0 bg-gradient-to-t from-[#16181A]/90 via-[#16181A]/20 to-transparent" />
-                                    <div className="absolute top-2 right-2 flex items-center gap-1 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity">
-                                      <button
-                                        type="button"
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          openEditGame(lead);
-                                        }}
-                                        aria-label="Edit"
-                                        className="p-1.5 rounded bg-[#16181A]/90 hover:bg-[#2C3036] text-[#F0F2F4] cursor-pointer"
-                                      >
-                                        <Edit3 className="w-3.5 h-3.5" />
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          handleContextMenu(e, lead);
-                                        }}
-                                        aria-label="More"
-                                        className="p-1.5 rounded bg-[#16181A]/90 hover:bg-[#2C3036] text-[#F0F2F4] cursor-pointer"
-                                      >
-                                        <MoreHorizontal className="w-3.5 h-3.5" />
-                                      </button>
-                                    </div>
-                                    <div className="absolute bottom-2.5 left-3 right-3 flex items-end justify-between gap-2">
-                                      <span className="text-[11px] font-medium text-[#D1D5DB]">
-                                        Last active {timeAgo(lead.updatedAt)}
-                                      </span>
-                                      {leadHrs > 0 && (
-                                        <span className="text-[11px] font-num font-semibold text-[#F0F2F4]">
-                                          {formatNumber(leadHrs, 1)}h
+                                    <div className="poster-scrim absolute inset-0">
+                                      <div className="absolute inset-0 bg-gradient-to-t from-[#090B0E]/92 via-[#090B0E]/18 to-transparent" />
+                                      <div className="absolute top-2.5 right-2.5 flex items-center gap-1.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-200">
+                                        <button
+                                          type="button"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            openEditGame(lead);
+                                          }}
+                                          aria-label="Edit"
+                                          className="scrim-btn p-1.5 rounded-lg backdrop-blur-sm border transition-colors cursor-pointer"
+                                        >
+                                          <Edit3 className="w-3.5 h-3.5" />
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            handleContextMenu(e, lead);
+                                          }}
+                                          aria-label="More"
+                                          className="scrim-btn p-1.5 rounded-lg backdrop-blur-sm border transition-colors cursor-pointer"
+                                        >
+                                          <MoreHorizontal className="w-3.5 h-3.5" />
+                                        </button>
+                                      </div>
+                                      <div className="absolute bottom-3 left-3.5 right-3.5 flex items-end justify-between gap-2">
+                                        <span className="text-[11px] font-medium text-[#D8DEE6]">
+                                          Last active {timeAgo(lead.updatedAt)}
                                         </span>
-                                      )}
+                                        {leadHrs > 0 && (
+                                          <span className="text-xs font-num font-semibold text-white">
+                                            {formatNumber(leadHrs, 1)}h
+                                          </span>
+                                        )}
+                                      </div>
                                     </div>
                                   </div>
-                                  <div className="pt-1.5 space-y-0.5">
+                                  <div className="pt-2 space-y-0.5">
                                     <div className="flex items-center gap-1.5">
-                                      <span className="text-xs font-medium text-[#F0F2F4] truncate flex-1">
+                                      <span className="text-[13px] font-semibold text-[#F2F5F8] truncate flex-1">
                                         {lead.title}
                                       </span>
                                       {lead.isFavorite && (
-                                        <Star className="w-3 h-3 text-[#E3B864] fill-[#E3B864] shrink-0" />
+                                        <Star className="w-3 h-3 text-[#E8C272] fill-[#E8C272] shrink-0" />
                                       )}
                                     </div>
                                     <div className="flex items-center justify-between gap-2 text-[11px]">
                                       <span className={`truncate ${leadMeta.textClass}`}>
                                         {leadMeta.label}
                                       </span>
-                                      <span className="font-num text-[#9CA3AC] shrink-0">
+                                      <span className="font-num text-[#8E99A8] shrink-0">
                                         {lead.personalScore != null
                                           ? formatNumber(lead.personalScore, 1)
                                           : lead.releaseYear
@@ -2509,7 +3095,7 @@ export default function App() {
                                 key={g.id}
                                 game={g}
                                 hours={gameHoursMap.get(g.id) || 0}
-                                className="w-[116px] shrink-0 snap-start"
+                                className="w-[136px] shrink-0 snap-start"
                                 onOpenGame={handleOpenGameCard}
                                 onEditGame={openEditGame}
                                 onContextMenuGame={handleContextMenu}
@@ -2518,12 +3104,12 @@ export default function App() {
                           </div>
                         </section>
 
-                        {/* Steam Shelf 2: Favorites */}
-                        <section className="space-y-2">
-                          <div className="flex items-center justify-between border-b border-white/[0.06] pb-1.5">
-                            <h2 className="text-xs font-semibold text-[#D1D5DB]">
+                        {/* Shelf 2: Favorites */}
+                        <section className="space-y-3.5">
+                          <div className="flex items-center justify-between">
+                            <h2 className="font-display text-lg font-bold tracking-tight text-[#F2F5F8]">
                               Favorites
-                              <span className="ml-2 font-num font-normal text-[#6E7681]">
+                              <span className="ml-2.5 text-sm font-num font-normal text-[#687382]">
                                 {formatNumber(favoriteGames.length)}
                               </span>
                             </h2>
@@ -2531,24 +3117,24 @@ export default function App() {
                               <button
                                 type="button"
                                 onClick={() => navigate('favorites')}
-                                className="text-[11px] text-[#9CA3AC] hover:text-[#F0F2F4] cursor-pointer"
+                                className="text-xs text-[#9EA8B5] hover:text-white transition-colors cursor-pointer"
                               >
                                 View all
                               </button>
                             )}
                           </div>
                           {favoriteGames.length === 0 ? (
-                            <div className="bg-[#1D2023] border border-white/[0.08] rounded-lg px-3.5 py-2.5 text-xs text-[#6E7681]">
+                            <div className="bg-[#111419]/80 border border-white/[0.06] rounded-xl px-4 py-3 text-xs text-[#687382]">
                               No favorites yet — star any game to pin it here.
                             </div>
                           ) : (
-                            <div className="flex gap-2.5 overflow-x-auto pb-1 -mx-1 px-1 snap-x snap-mandatory">
+                            <div className="flex gap-3.5 overflow-x-auto pb-2 -mx-1 px-1 snap-x snap-mandatory">
                               {favoriteGames.slice(0, 10).map((g) => (
                                 <GamePosterCard
                                   key={`fav-${g.id}`}
                                   game={g}
                                   hours={gameHoursMap.get(g.id) || 0}
-                                  className="w-[116px] shrink-0 snap-start"
+                                  className="w-[136px] shrink-0 snap-start"
                                   onOpenGame={handleOpenGameCard}
                                   onEditGame={openEditGame}
                                   onContextMenuGame={handleContextMenu}
@@ -2558,13 +3144,13 @@ export default function App() {
                           )}
                         </section>
 
-                        {/* Steam Shelf 3: Collections & Activity */}
-                        <div className="grid grid-cols-1 xl:grid-cols-12 gap-3">
-                          <section className="xl:col-span-7 space-y-2">
-                            <div className="flex items-center justify-between gap-2 border-b border-white/[0.06] pb-1.5">
-                              <h2 className="text-xs font-semibold text-[#D1D5DB]">
+                        {/* Shelf 3: Collections & Activity */}
+                        <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
+                          <section className="xl:col-span-7 space-y-3">
+                            <div className="flex items-center justify-between gap-2">
+                              <h2 className="font-display text-lg font-bold tracking-tight text-[#F2F5F8]">
                                 Collections
-                                <span className="ml-2 font-num font-normal text-[#6E7681]">
+                                <span className="ml-2.5 text-sm font-num font-normal text-[#687382]">
                                   {formatNumber(customLists.length)}
                                 </span>
                               </h2>
@@ -2581,7 +3167,7 @@ export default function App() {
                                 <button
                                   type="button"
                                   onClick={openAddList}
-                                  className="inline-flex items-center gap-1 text-[11px] font-medium text-[#7AB0F5] hover:underline cursor-pointer"
+                                  className="inline-flex items-center gap-1 text-[11px] font-medium text-[#78B9FF] hover:underline cursor-pointer"
                                 >
                                   <Plus className="w-3 h-3" />
                                   New Shelf
@@ -2590,7 +3176,7 @@ export default function App() {
                             </div>
 
                             {customLists.length === 0 ? (
-                              <div className="bg-[#1D2023] border border-white/[0.08] rounded-lg px-3.5 py-3 text-xs text-[#6E7681]">
+                              <div className="bg-[#111419] border border-white/[0.08] rounded-lg px-3.5 py-3 text-xs text-[#6E7681]">
                                 No custom collections yet. Create a shelf or ranked list.
                               </div>
                             ) : (
@@ -2607,7 +3193,7 @@ export default function App() {
                                       key={lst.id}
                                       type="button"
                                       onClick={() => navigate('list', { listId: lst.id })}
-                                      className="bg-[#1D2023] border border-white/[0.08] hover:border-white/20 rounded-lg p-2.5 text-left flex items-center gap-2.5 card-lift transition-colors cursor-pointer"
+                                      className="bg-[#111419] border border-white/[0.08] hover:border-white/20 rounded-lg p-2.5 text-left flex items-center gap-2.5 card-lift transition-colors cursor-pointer"
                                     >
                                       <div className="flex -space-x-2 shrink-0">
                                         {items.slice(0, 3).map((g) => (
@@ -2615,12 +3201,12 @@ export default function App() {
                                             key={g.id}
                                             title={g.title}
                                             src={g.cover}
-                                            className="w-7 h-[40px] rounded border border-[#16181A]"
+                                            className="w-7 h-[40px] rounded border border-[#090B0E]"
                                             placeholderTextClass="text-[8px]"
                                           />
                                         ))}
                                         {items.length === 0 && (
-                                          <div className="w-7 h-[40px] rounded bg-[#24282C] border border-white/[0.06]" />
+                                          <div className="w-7 h-[40px] rounded bg-[#171B22] border border-white/[0.06]" />
                                         )}
                                       </div>
                                       <div className="min-w-0 flex-1">
@@ -2650,9 +3236,9 @@ export default function App() {
                             )}
                           </section>
 
-                          <section className="xl:col-span-5 space-y-2">
-                            <div className="flex items-center justify-between border-b border-white/[0.06] pb-1.5">
-                              <h2 className="text-xs font-semibold text-[#D1D5DB]">
+                          <section className="xl:col-span-5 space-y-3">
+                            <div className="flex items-center justify-between">
+                              <h2 className="font-display text-lg font-bold tracking-tight text-[#F2F5F8]">
                                 Activity
                               </h2>
                               <button
@@ -2664,11 +3250,11 @@ export default function App() {
                               </button>
                             </div>
                             {sortedExperiences.length === 0 ? (
-                              <div className="bg-[#1D2023] border border-white/[0.08] rounded-lg px-3.5 py-3 text-xs text-[#6E7681]">
+                              <div className="bg-[#111419] border border-white/[0.08] rounded-lg px-3.5 py-3 text-xs text-[#6E7681]">
                                 No sessions logged yet.
                               </div>
                             ) : (
-                              <div className="bg-[#1D2023] border border-white/[0.08] rounded-lg divide-y divide-white/[0.06]">
+                              <div className="bg-[#111419] border border-white/[0.08] rounded-lg divide-y divide-white/[0.06]">
                                 {sortedExperiences.slice(0, 4).map((exp) => {
                                   const g = gameMap.get(exp.gameId);
                                   if (!g) return null;
@@ -2677,7 +3263,7 @@ export default function App() {
                                       key={exp.id}
                                       type="button"
                                       onClick={() => navigate('game', { gameId: g.id })}
-                                      className="w-full flex items-center justify-between gap-2.5 px-2.5 py-1.5 hover:bg-[#24282C]/60 text-left transition-colors cursor-pointer"
+                                      className="w-full flex items-center justify-between gap-2.5 px-2.5 py-1.5 hover:bg-[#171B22]/60 text-left transition-colors cursor-pointer"
                                     >
                                       <div className="flex items-center gap-2 min-w-0">
                                         <CoverArt
@@ -2713,11 +3299,11 @@ export default function App() {
                           </section>
                         </div>
 
-                        {/* Steam Shelf 4: Offline Suggested to Add */}
+                        {/* Shelf 4: Offline Suggested to Add */}
                         {suggestedNextGames.length > 0 && (
-                          <section className="space-y-2">
-                            <div className="flex items-center justify-between gap-2 border-b border-white/[0.06] pb-1.5">
-                              <h2 className="text-xs font-semibold text-[#D1D5DB]">
+                          <section className="space-y-3">
+                            <div className="flex items-center justify-between gap-2">
+                              <h2 className="font-display text-lg font-bold tracking-tight text-[#F2F5F8]">
                                 Suggested to Add
                                 <span className="ml-2 font-num font-normal text-[#6E7681]">
                                   {formatNumber(allSuggestions.length)} offline
@@ -2735,7 +3321,7 @@ export default function App() {
                               {suggestedNextGames.map((entry) => (
                                 <div
                                   key={`dash-sug-${entry.title}-${entry.releaseYear}`}
-                                  className="bg-[#1D2023] border border-white/[0.08] hover:border-white/20 rounded-lg px-2.5 py-2 flex items-center justify-between gap-2 transition-colors"
+                                  className="bg-[#111419] border border-white/[0.08] hover:border-white/20 rounded-lg px-2.5 py-2 flex items-center justify-between gap-2 transition-colors"
                                 >
                                   <div className="min-w-0">
                                     <div className="text-xs font-medium text-[#F0F2F4] truncate">
@@ -2749,7 +3335,7 @@ export default function App() {
                                   <button
                                     type="button"
                                     onClick={() => openAddFromSuggestion(entry)}
-                                    className="shrink-0 text-[11px] font-medium text-[#7AB0F5] hover:underline cursor-pointer"
+                                    className="shrink-0 text-[11px] font-medium text-[#78B9FF] hover:underline cursor-pointer"
                                   >
                                     + Add
                                   </button>
@@ -2767,155 +3353,161 @@ export default function App() {
               {/* LIBRARY */}
               {route === 'library' && (
                 <div className="animate-fade-up space-y-3.5 pb-12 max-w-[1320px] mx-auto">
-                  <div className="flex flex-col xl:flex-row xl:items-end justify-between gap-4 border-b border-white/[0.08]">
-                    {/* Status Tabs */}
-                    <div
-                      role="tablist"
-                      aria-label="Library status filter"
-                      className="flex items-center gap-5 overflow-x-auto"
-                    >
-                      {(
-                        [
-                          { id: 'all', label: 'All' },
-                          ...STATUS_ORDER.map((s) => ({
-                            id: s,
-                            label: STATUS_META[s].label,
-                          })),
-                        ] as { id: GameStatus | 'all'; label: string }[]
-                      ).map((tab) => {
-                        const active = statusFilter === tab.id;
-                        return (
-                          <button
-                            key={tab.id}
-                            type="button"
-                            role="tab"
-                            aria-selected={active}
-                            onClick={() => setStatusFilter(tab.id)}
-                            className={`relative pb-3 text-xs font-medium whitespace-nowrap flex items-center gap-1.5 transition-colors cursor-pointer ${
-                              active
-                                ? 'text-[#F0F2F4]'
-                                : 'text-[#6E7681] hover:text-[#9CA3AC]'
-                            }`}
-                          >
-                            <span>{tab.label}</span>
-                            <span className="text-[11px] font-num text-[#6E7681]">
-                              {formatNumber(statusCounts[tab.id])}
-                            </span>
-                            {active && (
-                              <span className="absolute left-0 right-0 bottom-0 h-[1.5px] bg-[#5B9BF0]" />
-                            )}
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    {/* Toolbar Controls */}
-                    <div className="flex flex-wrap items-center gap-2 pb-2.5 shrink-0">
+                  <div className="space-y-3">
+                    {/* Row 1: Full-width Status Tabs + right-aligned filtered count */}
+                    <div className="flex items-end justify-between gap-4 border-b border-white/[0.08]">
+                      <div
+                        role="tablist"
+                        aria-label="Library status filter"
+                        className="flex items-center gap-5 overflow-x-auto"
+                      >
+                        {(
+                          [
+                            { id: 'all', label: 'All' },
+                            ...STATUS_ORDER.map((s) => ({
+                              id: s,
+                              label: STATUS_META[s].label,
+                            })),
+                          ] as { id: GameStatus | 'all'; label: string }[]
+                        ).map((tab) => {
+                          const active = statusFilter === tab.id;
+                          return (
+                            <button
+                              key={tab.id}
+                              type="button"
+                              role="tab"
+                              aria-selected={active}
+                              onClick={() => setStatusFilter(tab.id)}
+                              className={`relative pb-2.5 text-xs font-medium whitespace-nowrap flex items-center gap-1.5 transition-colors cursor-pointer ${
+                                active
+                                  ? 'text-[#F2F5F8]'
+                                  : 'text-[#6C7480] hover:text-[#9EA6B2]'
+                              }`}
+                            >
+                              <span>{tab.label}</span>
+                              <span className="text-[11px] font-num text-[#6C7480]">
+                                {formatNumber(statusCounts[tab.id])}
+                              </span>
+                              {active && (
+                                <span className="absolute left-0 right-0 bottom-0 h-[1.5px] bg-[#3B93FF]" />
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
                       {(activeFilterCount > 0 ||
                         searchQuery.trim() !== '' ||
                         statusFilter !== 'all') &&
                         games.length > 0 && (
-                          <span className="text-[11px] font-num text-[#6E7681] pr-1 whitespace-nowrap">
+                          <span className="hidden sm:inline-block pb-2.5 text-[11px] font-num text-[#6C7480] whitespace-nowrap shrink-0">
                             {formatNumber(libraryGames.length)} of {formatNumber(games.length)}
                           </span>
                         )}
-                      <button
-                        type="button"
-                        aria-pressed={showFilters}
-                        onClick={() => setShowFilters((p) => !p)}
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border text-xs transition-colors cursor-pointer whitespace-nowrap ${
-                          showFilters || activeFilterCount > 0
-                            ? 'bg-[#2C3036] border-[#5B9BF0]/40 text-[#F0F2F4]'
-                            : 'bg-[#1D2023] border-white/[0.08] text-[#9CA3AC] hover:text-[#F0F2F4]'
-                        }`}
-                      >
-                        <SlidersHorizontal className="w-3.5 h-3.5" />
-                        <span>
-                          Filters{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
-                        </span>
-                      </button>
+                    </div>
 
-                      <button
-                        type="button"
-                        aria-pressed={selectMode}
-                        onClick={() => {
-                          setSelectMode((p) => !p);
-                          setSelectedIds([]);
-                        }}
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border text-xs transition-colors cursor-pointer whitespace-nowrap ${
-                          selectMode
-                            ? 'bg-[#2C3036] border-[#5B9BF0]/40 text-[#F0F2F4]'
-                            : 'bg-[#1D2023] border-white/[0.08] text-[#9CA3AC] hover:text-[#F0F2F4]'
-                        }`}
-                      >
-                        <CheckSquare className="w-3.5 h-3.5" />
-                        <span>{selectMode ? 'Done' : 'Select'}</span>
-                      </button>
-
-                      <select
-                        aria-label="Sort library"
-                        value={sortBy}
-                        onChange={(e) => setSortBy(e.target.value as SortOption)}
-                        className="bg-[#1D2023] border border-white/[0.08] rounded-md px-2.5 py-1.5 text-xs text-[#D1D5DB] focus:outline-none focus:border-[#5B9BF0]"
-                      >
-                        <option value="updated-desc">Recently updated</option>
-                        <option value="updated-asc">Oldest updated</option>
-                        <option value="added-desc">Recently added</option>
-                        <option value="title-asc">Title A–Z</option>
-                        <option value="title-desc">Title Z–A</option>
-                        <option value="year-desc">Release year (newest)</option>
-                        <option value="year-asc">Release year (oldest)</option>
-                        <option value="score-desc">Highest score</option>
-                        <option value="score-asc">Lowest score</option>
-                        <option value="hours-desc">Most hours</option>
-                        <option value="price-desc">Highest price</option>
-                        {plugins.timeEstimates && (
-                          <option value="estimate-asc">Shortest estimate</option>
-                        )}
-                      </select>
-
-                      <div className="flex items-center bg-[#1D2023] border border-white/[0.08] rounded-md p-0.5">
+                    {/* Row 2: Slim Utility Bar — Filters & Sort left, Select & View toggle right */}
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <button
                           type="button"
-                          onClick={() => setLibraryView('grid')}
-                          title="Grid view"
-                          aria-label="Grid view"
-                          aria-pressed={libraryView === 'grid'}
-                          className={`p-1.5 rounded cursor-pointer transition-colors ${
-                            libraryView === 'grid'
-                              ? 'bg-[#2C3036] text-[#F0F2F4]'
-                              : 'text-[#6E7681] hover:text-[#F0F2F4]'
+                          aria-pressed={showFilters}
+                          onClick={() => setShowFilters((p) => !p)}
+                          className={`h-8 inline-flex items-center gap-1.5 px-3 rounded-lg border text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                            showFilters || activeFilterCount > 0
+                              ? 'bg-[#171B22] border-[#3B93FF]/45 text-[#F2F5F8]'
+                              : 'bg-[#111419] border-white/[0.08] text-[#9EA6B2] hover:text-[#F2F5F8] hover:border-white/[0.16]'
                           }`}
                         >
-                          <LayoutGrid className="w-3.5 h-3.5" />
+                          <SlidersHorizontal className="w-3.5 h-3.5" />
+                          <span>
+                            Filters{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
+                          </span>
                         </button>
+
+                        <select
+                          aria-label="Sort library"
+                          value={sortBy}
+                          onChange={(e) => setSortBy(e.target.value as SortOption)}
+                          className="h-8 bg-[#111419] border border-white/[0.08] rounded-lg px-2.5 text-xs text-[#D8DEE6] focus:outline-none focus:border-[#3B93FF] cursor-pointer"
+                        >
+                          <option value="updated-desc">Recently updated</option>
+                          <option value="updated-asc">Oldest updated</option>
+                          <option value="added-desc">Recently added</option>
+                          <option value="title-asc">Title A–Z</option>
+                          <option value="title-desc">Title Z–A</option>
+                          <option value="year-desc">Release year (newest)</option>
+                          <option value="year-asc">Release year (oldest)</option>
+                          <option value="score-desc">Highest score</option>
+                          <option value="score-asc">Lowest score</option>
+                          <option value="hours-desc">Most hours</option>
+                          <option value="price-desc">Highest price</option>
+                          {plugins.timeEstimates && (
+                            <option value="estimate-asc">Shortest estimate</option>
+                          )}
+                        </select>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
                         <button
                           type="button"
-                          onClick={() => setLibraryView('list')}
-                          title="List view"
-                          aria-label="List view"
-                          aria-pressed={libraryView === 'list'}
-                          className={`p-1.5 rounded cursor-pointer transition-colors ${
-                            libraryView === 'list'
-                              ? 'bg-[#2C3036] text-[#F0F2F4]'
-                              : 'text-[#6E7681] hover:text-[#F0F2F4]'
+                          aria-pressed={selectMode}
+                          onClick={() => {
+                            setSelectMode((p) => !p);
+                            setSelectedIds([]);
+                          }}
+                          className={`h-8 inline-flex items-center gap-1.5 px-3 rounded-lg border text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                            selectMode
+                              ? 'bg-[#171B22] border-[#3B93FF]/45 text-[#F2F5F8]'
+                              : 'bg-[#111419] border-white/[0.08] text-[#9EA6B2] hover:text-[#F2F5F8] hover:border-white/[0.16]'
                           }`}
                         >
-                          <List className="w-3.5 h-3.5" />
+                          <CheckSquare className="w-3.5 h-3.5" />
+                          <span>{selectMode ? 'Done' : 'Select'}</span>
                         </button>
+
+                        <div className="h-8 flex items-center bg-[#111419] border border-white/[0.08] rounded-lg p-0.5">
+                          <button
+                            type="button"
+                            onClick={() => setLibraryView('grid')}
+                            title="Grid view"
+                            aria-label="Grid view"
+                            aria-pressed={libraryView === 'grid'}
+                            className={`h-full w-7 inline-flex items-center justify-center rounded-md cursor-pointer transition-colors ${
+                              libraryView === 'grid'
+                                ? 'bg-[#1F252F] text-[#F2F5F8]'
+                                : 'text-[#6C7480] hover:text-[#F2F5F8]'
+                            }`}
+                          >
+                            <LayoutGrid className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setLibraryView('list')}
+                            title="List view"
+                            aria-label="List view"
+                            aria-pressed={libraryView === 'list'}
+                            className={`h-full w-7 inline-flex items-center justify-center rounded-md cursor-pointer transition-colors ${
+                              libraryView === 'list'
+                                ? 'bg-[#1F252F] text-[#F2F5F8]'
+                                : 'text-[#6C7480] hover:text-[#F2F5F8]'
+                            }`}
+                          >
+                            <List className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </div>
                     </div>
                   </div>
 
                   {/* Multi-Facet Filter Bar */}
                   {showFilters && (
-                    <div className="flex flex-wrap items-center gap-2.5 p-2.5 rounded-lg bg-[#1D2023] border border-white/[0.08] animate-fade-up">
+                    <div className="flex flex-wrap items-center gap-2.5 p-2.5 rounded-lg bg-[#111419] border border-white/[0.08] animate-fade-up">
                       <label className="flex items-center gap-1.5 text-xs text-[#9CA3AC]">
                         <span>Platform</span>
                         <select
                           value={platformFilter}
                           onChange={(e) => setPlatformFilter(e.target.value)}
-                          className="bg-[#16181A] border border-white/[0.08] rounded-md px-2 py-1 text-xs text-[#F0F2F4] focus:outline-none focus:border-[#5B9BF0]"
+                          className="bg-[#090B0E] border border-white/[0.08] rounded-md px-2 py-1 text-xs text-[#F0F2F4] focus:outline-none focus:border-[#3B93FF]"
                         >
                           <option value="all">All</option>
                           {availablePlatforms.map((p) => (
@@ -2933,7 +3525,7 @@ export default function App() {
                           onChange={(e) =>
                             setFormatFilter(e.target.value as OwnershipFormat | 'all')
                           }
-                          className="bg-[#16181A] border border-white/[0.08] rounded-md px-2 py-1 text-xs text-[#F0F2F4] focus:outline-none focus:border-[#5B9BF0]"
+                          className="bg-[#090B0E] border border-white/[0.08] rounded-md px-2 py-1 text-xs text-[#F0F2F4] focus:outline-none focus:border-[#3B93FF]"
                         >
                           <option value="all">All</option>
                           {OWNERSHIP_FORMATS.filter(Boolean).map((f) => (
@@ -2949,7 +3541,7 @@ export default function App() {
                         <select
                           value={tagFilter}
                           onChange={(e) => setTagFilter(e.target.value)}
-                          className="bg-[#16181A] border border-white/[0.08] rounded-md px-2 py-1 text-xs text-[#F0F2F4] focus:outline-none focus:border-[#5B9BF0]"
+                          className="bg-[#090B0E] border border-white/[0.08] rounded-md px-2 py-1 text-xs text-[#F0F2F4] focus:outline-none focus:border-[#3B93FF]"
                         >
                           <option value="all">All</option>
                           {availableTags.map((t) => (
@@ -2978,7 +3570,7 @@ export default function App() {
                                 | 'physical'
                             )
                           }
-                          className="bg-[#16181A] border border-white/[0.08] rounded-md px-2 py-1 text-xs text-[#F0F2F4] focus:outline-none focus:border-[#5B9BF0]"
+                          className="bg-[#090B0E] border border-white/[0.08] rounded-md px-2 py-1 text-xs text-[#F0F2F4] focus:outline-none focus:border-[#3B93FF]"
                         >
                           <option value="all">All</option>
                           <option value="verified">Backup Verified</option>
@@ -3001,7 +3593,7 @@ export default function App() {
                             setTagFilter('all');
                             setArchiveCheckFilter('all');
                           }}
-                          className="text-xs text-[#7AB0F5] hover:underline ml-auto cursor-pointer whitespace-nowrap"
+                          className="text-xs text-[#78B9FF] hover:underline ml-auto cursor-pointer whitespace-nowrap"
                         >
                           Reset filters
                         </button>
@@ -3018,7 +3610,7 @@ export default function App() {
                           <button
                             type="button"
                             onClick={() => setSearchQuery('')}
-                            className="inline-flex items-center gap-1 text-[#D1D5DB] hover:text-white bg-[#1D2023] border border-white/[0.08] hover:border-white/20 rounded px-2 py-0.5 cursor-pointer"
+                            className="inline-flex items-center gap-1 text-[#D1D5DB] hover:text-white bg-[#111419] border border-white/[0.08] hover:border-white/20 rounded px-2 py-0.5 cursor-pointer"
                           >
                             <span className="truncate max-w-[160px]">
                               Search: {searchQuery.trim()}
@@ -3030,7 +3622,7 @@ export default function App() {
                           <button
                             type="button"
                             onClick={() => setPlatformFilter('all')}
-                            className="inline-flex items-center gap-1 text-[#D1D5DB] hover:text-white bg-[#1D2023] border border-white/[0.08] hover:border-white/20 rounded px-2 py-0.5 cursor-pointer"
+                            className="inline-flex items-center gap-1 text-[#D1D5DB] hover:text-white bg-[#111419] border border-white/[0.08] hover:border-white/20 rounded px-2 py-0.5 cursor-pointer"
                           >
                             <span>Platform: {platformFilter}</span>
                             <X className="w-3 h-3 text-[#6E7681]" />
@@ -3040,7 +3632,7 @@ export default function App() {
                           <button
                             type="button"
                             onClick={() => setFormatFilter('all')}
-                            className="inline-flex items-center gap-1 text-[#D1D5DB] hover:text-white bg-[#1D2023] border border-white/[0.08] hover:border-white/20 rounded px-2 py-0.5 cursor-pointer"
+                            className="inline-flex items-center gap-1 text-[#D1D5DB] hover:text-white bg-[#111419] border border-white/[0.08] hover:border-white/20 rounded px-2 py-0.5 cursor-pointer"
                           >
                             <span>Format: {formatFilter}</span>
                             <X className="w-3 h-3 text-[#6E7681]" />
@@ -3050,7 +3642,7 @@ export default function App() {
                           <button
                             type="button"
                             onClick={() => setTagFilter('all')}
-                            className="inline-flex items-center gap-1 text-[#D1D5DB] hover:text-white bg-[#1D2023] border border-white/[0.08] hover:border-white/20 rounded px-2 py-0.5 cursor-pointer"
+                            className="inline-flex items-center gap-1 text-[#D1D5DB] hover:text-white bg-[#111419] border border-white/[0.08] hover:border-white/20 rounded px-2 py-0.5 cursor-pointer"
                           >
                             <span>Tag: {tagFilter}</span>
                             <X className="w-3 h-3 text-[#6E7681]" />
@@ -3060,7 +3652,7 @@ export default function App() {
                           <button
                             type="button"
                             onClick={() => setArchiveCheckFilter('all')}
-                            className="inline-flex items-center gap-1 text-[#D1D5DB] hover:text-white bg-[#1D2023] border border-white/[0.08] hover:border-white/20 rounded px-2 py-0.5 cursor-pointer"
+                            className="inline-flex items-center gap-1 text-[#D1D5DB] hover:text-white bg-[#111419] border border-white/[0.08] hover:border-white/20 rounded px-2 py-0.5 cursor-pointer"
                           >
                             <span>
                               Check: {archiveCheckFilter.replace('-', ' ')}
@@ -3077,7 +3669,7 @@ export default function App() {
                             setTagFilter('all');
                             setArchiveCheckFilter('all');
                           }}
-                          className="text-[#7AB0F5] hover:underline ml-1 cursor-pointer whitespace-nowrap"
+                          className="text-[#78B9FF] hover:underline ml-1 cursor-pointer whitespace-nowrap"
                         >
                           Reset all
                         </button>
@@ -3095,7 +3687,7 @@ export default function App() {
                             const el = document.getElementById(`alpha-${letter}`);
                             el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
                           }}
-                          className="w-7 h-7 rounded-md bg-[#1D2023] hover:bg-[#2C3036] border border-white/[0.06] text-xs font-medium text-[#9CA3AC] hover:text-[#F0F2F4] cursor-pointer"
+                          className="w-7 h-7 rounded-md bg-[#111419] hover:bg-[#1F252F] border border-white/[0.06] text-xs font-medium text-[#9CA3AC] hover:text-[#F0F2F4] cursor-pointer"
                         >
                           {letter}
                         </button>
@@ -3104,7 +3696,7 @@ export default function App() {
                   )}
 
                   {libraryGames.length === 0 ? (
-                    <div className="bg-[#1D2023] border border-white/[0.08] rounded-lg py-16 px-6 text-center space-y-4">
+                    <div className="bg-[#111419] border border-white/[0.08] rounded-lg py-16 px-6 text-center space-y-4">
                       <p className="text-xs text-[#9CA3AC]">
                         {games.length === 0
                           ? 'Your library is empty.'
@@ -3125,7 +3717,7 @@ export default function App() {
                                 setTagFilter('all');
                                 setArchiveCheckFilter('all');
                               }}
-                              className="px-4 py-2 rounded-md text-xs font-medium bg-[#24282C] hover:bg-[#2C3036] text-[#F0F2F4] border border-white/[0.08] cursor-pointer"
+                              className="px-4 py-2 rounded-md text-xs font-medium bg-[#171B22] hover:bg-[#1F252F] text-[#F0F2F4] border border-white/[0.08] cursor-pointer"
                             >
                               Clear Filters
                             </button>
@@ -3173,7 +3765,7 @@ export default function App() {
                               ))}
                             </div>
                           ) : (
-                            <div className="bg-[#1D2023] border border-white/[0.08] rounded-lg overflow-hidden divide-y divide-white/[0.06]">
+                            <div className="bg-[#111419] border border-white/[0.08] rounded-lg overflow-hidden divide-y divide-white/[0.06]">
                               {items.map((g) => (
                                 <GameListRow
                                   key={g.id}
@@ -3213,8 +3805,8 @@ export default function App() {
                       ))}
                     </div>
                   ) : (
-                    <div className="bg-[#1D2023] border border-white/[0.08] rounded-lg overflow-hidden">
-                      <div className="flex items-center justify-between gap-3 px-3 py-2 border-b border-white/[0.08] bg-[#191C1F] text-[11px] font-medium text-[#6E7681]">
+                    <div className="bg-[#111419] border border-white/[0.08] rounded-lg overflow-hidden">
+                      <div className="flex items-center justify-between gap-3 px-3.5 py-2 border-b border-white/[0.08] bg-[#0B0D11] text-[11px] font-medium text-[#6C7480]">
                         <div className="flex-1 min-w-0">Title</div>
                         <div className="hidden sm:block w-[96px] shrink-0">Status</div>
                         <div className="hidden lg:block w-[68px] text-right shrink-0">Price</div>
@@ -3242,7 +3834,7 @@ export default function App() {
 
                   {/* Bulk Edit Action Bar */}
                   {selectMode && selectedIds.length > 0 && (
-                    <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-40 flex flex-wrap items-center gap-2 px-4 py-2.5 rounded-lg bg-[#24282C] border border-white/[0.14] shadow-2xl text-xs animate-fade-up">
+                    <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-40 flex flex-wrap items-center gap-2 px-4 py-2.5 rounded-lg bg-[#171B22] border border-white/[0.14] shadow-2xl text-xs animate-fade-up">
                       <span className="font-num font-semibold text-[#F0F2F4] mr-1">
                         {selectedIds.length} selected
                       </span>
@@ -3252,7 +3844,7 @@ export default function App() {
                           const v = e.target.value as GameStatus;
                           if (v) void handleBulkStatus(v);
                         }}
-                        className="bg-[#16181A] border border-white/[0.1] rounded px-2 py-1 text-xs text-[#F0F2F4]"
+                        className="bg-[#090B0E] border border-white/[0.1] rounded px-2 py-1 text-xs text-[#F0F2F4]"
                       >
                         <option value="" disabled>
                           Set status...
@@ -3271,7 +3863,7 @@ export default function App() {
                             if (!v) return;
                             void handleBulkAssignFranchise(v === '__clear__' ? null : v);
                           }}
-                          className="bg-[#16181A] border border-white/[0.1] rounded px-2 py-1 text-xs text-[#F0F2F4]"
+                          className="bg-[#090B0E] border border-white/[0.1] rounded px-2 py-1 text-xs text-[#F0F2F4]"
                         >
                           <option value="" disabled>
                             Franchise...
@@ -3294,7 +3886,7 @@ export default function App() {
                             const v = e.target.value;
                             if (v) void handleBulkAddToList(v);
                           }}
-                          className="bg-[#16181A] border border-white/[0.1] rounded px-2 py-1 text-xs text-[#F0F2F4]"
+                          className="bg-[#090B0E] border border-white/[0.1] rounded px-2 py-1 text-xs text-[#F0F2F4]"
                         >
                           <option value="" disabled>
                             Add to list...
@@ -3309,14 +3901,14 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => void handleBulkFavorite(true)}
-                        className="px-2.5 py-1 rounded bg-[#16181A] hover:bg-[#2C3036] text-[#E3B864] cursor-pointer"
+                        className="px-2.5 py-1 rounded bg-[#090B0E] hover:bg-[#1F252F] text-[#E3B864] cursor-pointer"
                       >
                         Favorite
                       </button>
                       <button
                         type="button"
                         onClick={() => void handleBulkFavorite(false)}
-                        className="px-2.5 py-1 rounded bg-[#16181A] hover:bg-[#2C3036] text-[#9CA3AC] cursor-pointer"
+                        className="px-2.5 py-1 rounded bg-[#090B0E] hover:bg-[#1F252F] text-[#9CA3AC] cursor-pointer"
                       >
                         Unstar
                       </button>
@@ -3335,32 +3927,22 @@ export default function App() {
               {/* FAVORITES */}
               {route === 'favorites' && (
                 <div className="animate-fade-up space-y-4 pb-10 max-w-[1320px] mx-auto">
-                  <div className="space-y-1">
-                    <button
-                      type="button"
-                      onClick={() => navigate('dashboard')}
-                      className="inline-flex items-center gap-1.5 text-xs text-[#9CA3AC] hover:text-[#F0F2F4] transition-colors cursor-pointer"
-                    >
-                      <ArrowLeft className="w-3.5 h-3.5" />
-                      Back to Home
-                    </button>
-                    <div className="flex items-baseline gap-2.5">
-                      <h1 className="text-lg sm:text-xl font-bold text-[#F0F2F4]">Favorites</h1>
-                      <span className="text-xs text-[#6E7681] font-num">
-                        {formatNumber(favoriteGames.length)}{' '}
-                        {favoriteGames.length === 1 ? 'title' : 'titles'}
-                      </span>
-                    </div>
+                  <div className="flex items-baseline gap-2.5">
+                    <h1 className="text-lg sm:text-xl font-bold text-[#F2F5F8]">Favorites</h1>
+                    <span className="text-xs text-[#6C7480] font-num">
+                      {formatNumber(favoriteGames.length)}{' '}
+                      {favoriteGames.length === 1 ? 'title' : 'titles'}
+                    </span>
                   </div>
                   {favoriteGames.length === 0 ? (
-                    <div className="bg-[#1D2023] border border-white/[0.08] rounded-lg py-10 text-center space-y-3">
+                    <div className="bg-[#111419] border border-white/[0.08] rounded-lg py-10 text-center space-y-3">
                       <p className="text-xs text-[#9CA3AC]">
                         No favorite games yet. Star a title from its details page or right-click menu.
                       </p>
                       <button
                         type="button"
                         onClick={() => navigate('library')}
-                        className="px-3 py-1.5 rounded-md text-xs font-medium bg-[#24282C] hover:bg-[#2C3036] text-[#F0F2F4] border border-white/[0.08] cursor-pointer"
+                        className="px-3 py-1.5 rounded-md text-xs font-medium bg-[#171B22] hover:bg-[#1F252F] text-[#F0F2F4] border border-white/[0.08] cursor-pointer"
                       >
                         Browse Library
                       </button>
@@ -3434,15 +4016,15 @@ export default function App() {
                   <div className="animate-fade-up space-y-4 pb-10 max-w-[1200px] mx-auto">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div className="flex items-baseline gap-2.5">
-                        <h1 className="text-lg sm:text-xl font-bold text-[#F0F2F4]">Franchises</h1>
-                        <span className="text-xs text-[#6E7681] font-num">
+                        <h1 className="text-lg sm:text-xl font-bold text-[#F2F5F8]">Franchises</h1>
+                        <span className="text-xs text-[#6C7480] font-num">
                           {formatNumber(ips.length)}
                         </span>
                       </div>
                       <button
                         type="button"
                         onClick={openAddIp}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold btn-primary cursor-pointer"
+                        className="h-8 inline-flex items-center gap-1.5 px-3 rounded-lg text-xs font-semibold btn-primary cursor-pointer"
                       >
                         <FolderPlus className="w-3.5 h-3.5" />
                         New Franchise
@@ -3456,7 +4038,7 @@ export default function App() {
                           value={ipSearch}
                           onChange={(e) => setIpSearch(e.target.value)}
                           placeholder="Filter franchises..."
-                          className="bg-[#1D2023] border border-white/[0.08] rounded-md px-3 py-1.5 text-xs text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#5B9BF0] w-full sm:w-[220px]"
+                          className="h-8 bg-[#111419] border border-white/[0.08] rounded-lg px-3 text-xs text-[#F2F5F8] placeholder-[#6C7480] focus:outline-none focus:border-[#3B93FF] w-full sm:w-[220px]"
                         />
                         <select
                           aria-label="Sort franchises"
@@ -3464,7 +4046,7 @@ export default function App() {
                           onChange={(e) =>
                             setIpSort(e.target.value as 'count' | 'name' | 'hours' | 'score')
                           }
-                          className="bg-[#1D2023] border border-white/[0.08] rounded-md px-2.5 py-1.5 text-xs text-[#D1D5DB] focus:outline-none focus:border-[#5B9BF0]"
+                          className="h-8 bg-[#111419] border border-white/[0.08] rounded-lg px-2.5 text-xs text-[#D8DEE6] focus:outline-none focus:border-[#3B93FF] cursor-pointer"
                         >
                           <option value="count">Most titles</option>
                           <option value="name">Alphabetical</option>
@@ -3475,7 +4057,7 @@ export default function App() {
                     )}
 
                     {ips.length === 0 ? (
-                      <div className="bg-[#1D2023] border border-white/[0.08] rounded-lg py-10 text-center space-y-3">
+                      <div className="bg-[#111419] border border-white/[0.08] rounded-lg py-10 text-center space-y-3">
                         <p className="text-xs text-[#9CA3AC]">No franchises yet.</p>
                         <button
                           type="button"
@@ -3486,12 +4068,12 @@ export default function App() {
                         </button>
                       </div>
                     ) : enriched.length === 0 ? (
-                      <div className="bg-[#1D2023] border border-white/[0.08] rounded-lg py-10 text-center space-y-2.5">
+                      <div className="bg-[#111419] border border-white/[0.08] rounded-lg py-10 text-center space-y-2.5">
                         <p className="text-xs text-[#6E7681]">No franchises match your filter.</p>
                         <button
                           type="button"
                           onClick={() => setIpSearch('')}
-                          className="px-3 py-1 rounded text-xs bg-[#24282C] hover:bg-[#2C3036] text-[#F0F2F4] cursor-pointer"
+                          className="px-3 py-1 rounded text-xs bg-[#171B22] hover:bg-[#1F252F] text-[#F0F2F4] cursor-pointer"
                         >
                           Clear filter
                         </button>
@@ -3511,9 +4093,9 @@ export default function App() {
                                 setAddToIpGameId('');
                                 navigate('ip', { ipId: ip.id });
                               }}
-                              className="group bg-[#1D2023] border border-white/[0.08] hover:border-white/20 rounded-lg overflow-hidden text-left card-lift transition-colors flex flex-col cursor-pointer"
+                              className="group bg-[#111419] border border-white/[0.08] hover:border-white/20 rounded-lg overflow-hidden text-left card-lift transition-colors flex flex-col cursor-pointer"
                             >
-                              <div className="relative h-[108px] bg-[#24282C] overflow-hidden">
+                              <div className="relative h-[108px] bg-[#171B22] overflow-hidden">
                                 {(ip.background || ip.cover) && (
                                   <img
                                     src={ip.background || ip.cover}
@@ -3524,7 +4106,7 @@ export default function App() {
                                     className="w-full h-full object-cover opacity-55 group-hover:scale-[1.03] transition-transform duration-200"
                                   />
                                 )}
-                                <div className="absolute inset-0 bg-gradient-to-t from-[#1D2023] via-[#1D2023]/35 to-transparent" />
+                                <div className="absolute inset-0 bg-gradient-to-t from-[#111419] via-[#111419]/35 to-transparent" />
                               </div>
                               <div className="p-3.5 flex-1 flex flex-col justify-between gap-3">
                                 <div className="space-y-1">
@@ -3558,7 +4140,7 @@ export default function App() {
                                           key={g.id}
                                           title={g.title}
                                           src={g.cover}
-                                          className="w-7 h-10 rounded border border-[#1D2023]"
+                                          className="w-7 h-10 rounded border border-[#111419]"
                                           placeholderTextClass="text-[8px]"
                                         />
                                       ))}
@@ -3613,7 +4195,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => navigate('ips')}
-                        className="px-4 py-2 rounded-md text-xs bg-[#24282C] text-[#F0F2F4] cursor-pointer"
+                        className="px-4 py-2 rounded-md text-xs bg-[#171B22] text-[#F0F2F4] cursor-pointer"
                       >
                         Back to Franchises
                       </button>
@@ -3676,7 +4258,7 @@ export default function App() {
                                 className="absolute inset-0 w-full h-full object-cover opacity-20 pointer-events-none"
                               />
                             )}
-                            <div className="absolute inset-0 bg-gradient-to-t from-[#16181A] via-[#16181A]/85 to-[#16181A]/60" />
+                            <div className="absolute inset-0 bg-gradient-to-t from-[#090B0E] via-[#090B0E]/85 to-[#090B0E]/60" />
                             <div className="relative space-y-4">
                               <button
                                 type="button"
@@ -3752,7 +4334,7 @@ export default function App() {
                                   <button
                                     type="button"
                                     onClick={() => openEditIp(selectedIp)}
-                                    className="px-3.5 py-2 rounded-md text-xs bg-[#24282C] hover:bg-[#2C3036] text-[#F0F2F4] border border-white/[0.08] cursor-pointer"
+                                    className="px-3.5 py-2 rounded-md text-xs bg-[#171B22] hover:bg-[#1F252F] text-[#F0F2F4] border border-white/[0.08] cursor-pointer"
                                   >
                                     Edit
                                   </button>
@@ -3775,7 +4357,7 @@ export default function App() {
                                 <select
                                   value={addToIpGameId}
                                   onChange={(e) => setAddToIpGameId(e.target.value)}
-                                  className="bg-[#1D2023] border border-white/[0.08] rounded-md px-3 py-1.5 text-xs text-[#F0F2F4] min-w-[210px] focus:outline-none focus:border-[#5B9BF0]"
+                                  className="bg-[#111419] border border-white/[0.08] rounded-md px-3 py-1.5 text-xs text-[#F0F2F4] min-w-[210px] focus:outline-none focus:border-[#3B93FF]"
                                 >
                                   <option value="">Attach existing game...</option>
                                   {availableGames.map((g) => (
@@ -3796,7 +4378,7 @@ export default function App() {
                                     );
                                     setAddToIpGameId('');
                                   }}
-                                  className="px-3 py-1.5 rounded-md text-xs font-medium bg-[#24282C] hover:bg-[#2C3036] text-[#F0F2F4] border border-white/[0.08] disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+                                  className="px-3 py-1.5 rounded-md text-xs font-medium bg-[#171B22] hover:bg-[#1F252F] text-[#F0F2F4] border border-white/[0.08] disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
                                 >
                                   Add
                                 </button>
@@ -3806,13 +4388,13 @@ export default function App() {
                             )}
 
                             {linked.length > 0 && (
-                              <div className="flex items-center bg-[#1D2023] border border-white/[0.08] rounded-md p-0.5 text-xs">
+                              <div className="flex items-center bg-[#111419] border border-white/[0.08] rounded-md p-0.5 text-xs">
                                 <button
                                   type="button"
                                   onClick={() => setIpViewMode('grid')}
                                   className={`px-3 py-1 rounded cursor-pointer transition-colors ${
                                     ipViewMode === 'grid'
-                                      ? 'bg-[#2C3036] text-[#F0F2F4]'
+                                      ? 'bg-[#1F252F] text-[#F0F2F4]'
                                       : 'text-[#6E7681] hover:text-[#F0F2F4]'
                                   }`}
                                 >
@@ -3823,7 +4405,7 @@ export default function App() {
                                   onClick={() => setIpViewMode('timeline')}
                                   className={`px-3 py-1 rounded cursor-pointer transition-colors ${
                                     ipViewMode === 'timeline'
-                                      ? 'bg-[#2C3036] text-[#F0F2F4]'
+                                      ? 'bg-[#1F252F] text-[#F0F2F4]'
                                       : 'text-[#6E7681] hover:text-[#F0F2F4]'
                                   }`}
                                 >
@@ -3834,7 +4416,7 @@ export default function App() {
                           </div>
 
                           {linked.length === 0 ? (
-                            <div className="bg-[#1D2023] border border-white/[0.08] rounded-lg py-12 text-center text-xs text-[#6E7681]">
+                            <div className="bg-[#111419] border border-white/[0.08] rounded-lg py-12 text-center text-xs text-[#6E7681]">
                               No games linked to this franchise yet. Attach an existing title above or add a new game.
                             </div>
                           ) : ipViewMode === 'grid' ? (
@@ -3856,13 +4438,13 @@ export default function App() {
                               ))}
                             </div>
                           ) : (
-                            <div className="bg-[#1D2023] border border-white/[0.08] rounded-lg divide-y divide-white/[0.06]">
+                            <div className="bg-[#111419] border border-white/[0.08] rounded-lg divide-y divide-white/[0.06]">
                               {timelineGames.map((g) => {
                                 const hrs = gameHoursMap.get(g.id) || 0;
                                 return (
                                   <div
                                     key={g.id}
-                                    className="flex items-center justify-between gap-4 px-4 py-3 hover:bg-[#24282C]/40 transition-colors"
+                                    className="flex items-center justify-between gap-4 px-4 py-3 hover:bg-[#171B22]/40 transition-colors"
                                   >
                                     <div className="flex items-center gap-4 min-w-0 flex-1">
                                       <div className="w-12 text-xs font-num font-semibold text-[#9CA3AC] shrink-0">
@@ -3928,42 +4510,32 @@ export default function App() {
               {/* CUSTOM LISTS GRID */}
               {route === 'lists' && (
                 <div className="animate-fade-up space-y-4 pb-8 max-w-[1200px] mx-auto">
-                  <div className="flex flex-wrap items-end justify-between gap-3">
-                    <div className="space-y-1">
-                      <button
-                        type="button"
-                        onClick={() => navigate('dashboard')}
-                        className="inline-flex items-center gap-1.5 text-xs text-[#9CA3AC] hover:text-[#F0F2F4] transition-colors cursor-pointer"
-                      >
-                        <ArrowLeft className="w-3.5 h-3.5" />
-                        Back to Home
-                      </button>
-                      <div className="flex items-baseline gap-2.5">
-                        <h1 className="text-lg sm:text-xl font-bold text-[#F0F2F4]">Lists</h1>
-                        <span className="text-xs text-[#6E7681] font-num">
-                          {formatNumber(customLists.length)}
-                        </span>
-                      </div>
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-baseline gap-2.5">
+                      <h1 className="text-lg sm:text-xl font-bold text-[#F2F5F8]">Collections</h1>
+                      <span className="text-xs text-[#6C7480] font-num">
+                        {formatNumber(customLists.length)}
+                      </span>
                     </div>
                     <button
                       type="button"
                       onClick={openAddList}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold btn-primary cursor-pointer"
+                      className="h-8 inline-flex items-center gap-1.5 px-3 rounded-lg text-xs font-semibold btn-primary cursor-pointer"
                     >
                       <Plus className="w-3.5 h-3.5" />
-                      New List
+                      New Collection
                     </button>
                   </div>
 
                   {customLists.length === 0 ? (
-                    <div className="bg-[#1D2023] border border-white/[0.08] rounded-lg py-10 text-center space-y-3">
-                      <p className="text-xs text-[#9CA3AC]">No custom lists yet.</p>
+                    <div className="bg-[#111419] border border-white/[0.08] rounded-lg py-10 text-center space-y-3">
+                      <p className="text-xs text-[#9EA6B2]">No collections yet.</p>
                       <button
                         type="button"
                         onClick={openAddList}
-                        className="px-3.5 py-1.5 rounded-md text-xs font-semibold btn-primary cursor-pointer"
+                        className="h-8 px-3.5 rounded-lg text-xs font-semibold btn-primary cursor-pointer"
                       >
-                        Create First List
+                        Create First Collection
                       </button>
                     </div>
                   ) : (
@@ -3977,7 +4549,7 @@ export default function App() {
                             key={lst.id}
                             type="button"
                             onClick={() => navigate('list', { listId: lst.id })}
-                            className="group bg-[#1D2023] border border-white/[0.08] hover:border-white/20 rounded-lg p-3.5 text-left card-lift transition-colors flex flex-col justify-between gap-3 cursor-pointer"
+                            className="group bg-[#111419] border border-white/[0.08] hover:border-white/20 rounded-lg p-3.5 text-left card-lift transition-colors flex flex-col justify-between gap-3 cursor-pointer"
                           >
                             <div className="space-y-1.5">
                               <div className="flex items-center justify-between gap-2">
@@ -3985,7 +4557,7 @@ export default function App() {
                                   {lst.name}
                                 </h3>
                                 {lst.isRanked && (
-                                  <span className="text-[11px] text-[#7AB0F5] shrink-0">
+                                  <span className="text-[11px] text-[#78B9FF] shrink-0">
                                     Ranked
                                   </span>
                                 )}
@@ -4004,7 +4576,7 @@ export default function App() {
                                     key={g.id}
                                     title={g.title}
                                     src={g.cover}
-                                    className="w-8 h-12 rounded border border-[#1D2023]"
+                                    className="w-8 h-12 rounded border border-[#111419]"
                                     placeholderTextClass="text-[9px]"
                                   />
                                 ))}
@@ -4034,9 +4606,9 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => navigate('lists')}
-                        className="px-4 py-2 rounded-md text-xs bg-[#24282C] text-[#F0F2F4] cursor-pointer"
+                        className="px-4 py-2 rounded-md text-xs bg-[#171B22] text-[#F0F2F4] cursor-pointer"
                       >
-                        Back to Lists
+                        Back to Collections
                       </button>
                     </div>
                   ) : (
@@ -4067,7 +4639,7 @@ export default function App() {
                                     {selectedList.name}
                                   </h1>
                                   {selectedList.isRanked && (
-                                    <span className="text-xs text-[#7AB0F5]">Ranked</span>
+                                    <span className="text-xs text-[#78B9FF]">Ranked</span>
                                   )}
                                 </div>
                                 {selectedList.description && (
@@ -4085,7 +4657,7 @@ export default function App() {
                                 <button
                                   type="button"
                                   onClick={() => openEditList(selectedList)}
-                                  className="px-3.5 py-2 rounded-md text-xs bg-[#24282C] hover:bg-[#2C3036] text-[#F0F2F4] border border-white/[0.08] cursor-pointer"
+                                  className="px-3.5 py-2 rounded-md text-xs bg-[#171B22] hover:bg-[#1F252F] text-[#F0F2F4] border border-white/[0.08] cursor-pointer"
                                 >
                                   Edit
                                 </button>
@@ -4104,7 +4676,7 @@ export default function App() {
                                 <select
                                   value={addToListGameId}
                                   onChange={(e) => setAddToListGameId(e.target.value)}
-                                  className="bg-[#1D2023] border border-white/[0.08] rounded-md px-3 py-1.5 text-xs text-[#F0F2F4] min-w-[220px] focus:outline-none focus:border-[#5B9BF0]"
+                                  className="bg-[#111419] border border-white/[0.08] rounded-md px-3 py-1.5 text-xs text-[#F0F2F4] min-w-[220px] focus:outline-none focus:border-[#3B93FF]"
                                 >
                                   <option value="">Select a game to add...</option>
                                   {availableToAdd.map((g) => (
@@ -4134,19 +4706,19 @@ export default function App() {
                           </div>
 
                           {listGames.length === 0 ? (
-                            <div className="bg-[#1D2023] border border-white/[0.08] rounded-lg py-14 text-center text-xs text-[#6E7681]">
+                            <div className="bg-[#111419] border border-white/[0.08] rounded-lg py-14 text-center text-xs text-[#6E7681]">
                               No games in this list yet. Add a title using the selector above or from any game detail page.
                             </div>
                           ) : (
-                            <div className="bg-[#1D2023] border border-white/[0.08] rounded-lg divide-y divide-white/[0.06]">
+                            <div className="bg-[#111419] border border-white/[0.08] rounded-lg divide-y divide-white/[0.06]">
                               {listGames.map((g, idx) => (
                                 <div
                                   key={g.id}
-                                  className="flex items-center justify-between gap-4 px-4 py-3 hover:bg-[#24282C]/40 transition-colors"
+                                  className="flex items-center justify-between gap-4 px-4 py-3 hover:bg-[#171B22]/40 transition-colors"
                                 >
                                   <div className="flex items-center gap-3.5 min-w-0 flex-1">
                                     {selectedList.isRanked && (
-                                      <span className="w-8 text-xs font-num font-semibold text-[#7AB0F5] shrink-0">
+                                      <span className="w-8 text-xs font-num font-semibold text-[#78B9FF] shrink-0">
                                         #{idx + 1}
                                       </span>
                                     )}
@@ -4197,7 +4769,7 @@ export default function App() {
                                           }
                                           title="Move up"
                                           aria-label="Move up"
-                                          className="p-1.5 rounded text-[#6E7681] hover:text-[#F0F2F4] hover:bg-[#2C3036] disabled:opacity-30 cursor-pointer disabled:cursor-not-allowed"
+                                          className="p-1.5 rounded text-[#6E7681] hover:text-[#F0F2F4] hover:bg-[#1F252F] disabled:opacity-30 cursor-pointer disabled:cursor-not-allowed"
                                         >
                                           <ArrowUp className="w-3.5 h-3.5" />
                                         </button>
@@ -4213,7 +4785,7 @@ export default function App() {
                                           }
                                           title="Move down"
                                           aria-label="Move down"
-                                          className="p-1.5 rounded text-[#6E7681] hover:text-[#F0F2F4] hover:bg-[#2C3036] disabled:opacity-30 cursor-pointer disabled:cursor-not-allowed"
+                                          className="p-1.5 rounded text-[#6E7681] hover:text-[#F0F2F4] hover:bg-[#1F252F] disabled:opacity-30 cursor-pointer disabled:cursor-not-allowed"
                                         >
                                           <ArrowDown className="w-3.5 h-3.5" />
                                         </button>
@@ -4253,7 +4825,7 @@ export default function App() {
                   { id: 'history', label: 'History', count: experiences.length },
                   { id: 'backlog', label: 'Backlog', count: backlogGames.length },
                   { id: 'compare', label: 'Compare', count: null },
-                  { id: 'suggestions', label: 'Suggested Games', count: allSuggestions.length },
+                  { id: 'suggestions', label: 'Suggestions', count: null },
                 ] as const;
                 const activeMeta =
                   statsSections.find((s) => s.id === route) || statsSections[0];
@@ -4294,12 +4866,12 @@ export default function App() {
                             onClick={() => navigate(tab.id)}
                             className={`relative flex items-center justify-between gap-2 text-left px-2.5 py-1.5 text-xs rounded-sm whitespace-nowrap transition-colors cursor-pointer ${
                               active
-                                ? 'text-[#F0F2F4] bg-[#1D2023] font-medium'
-                                : 'text-[#9CA3AC] hover:text-[#F0F2F4] hover:bg-[#1D2023]/50'
+                                ? 'text-[#F0F2F4] bg-[#111419] font-medium'
+                                : 'text-[#9CA3AC] hover:text-[#F0F2F4] hover:bg-[#111419]/50'
                             }`}
                           >
                             {active && (
-                              <span className="hidden sm:block absolute left-0 top-1 bottom-1 w-[2px] bg-[#5B9BF0]" />
+                              <span className="hidden sm:block absolute left-0 top-1 bottom-1 w-[2px] bg-[#3B93FF]" />
                             )}
                             <span className="truncate">{tab.label}</span>
                             {tab.count != null && (
@@ -4370,18 +4942,18 @@ export default function App() {
                       </p>
 
                       {sortedExperiences.length === 0 ? (
-                        <div className="bg-[#1D2023] border border-white/[0.08] rounded-lg py-10 text-center text-xs text-[#6E7681]">
+                        <div className="bg-[#111419] border border-white/[0.08] rounded-lg py-10 text-center text-xs text-[#6E7681]">
                           No sessions logged yet.
                         </div>
                       ) : (
-                        <div className="bg-[#1D2023] border border-white/[0.08] rounded-lg overflow-hidden divide-y divide-white/[0.06]">
+                        <div className="bg-[#111419] border border-white/[0.08] rounded-lg overflow-hidden divide-y divide-white/[0.06]">
                           {sortedExperiences.map((exp) => {
                             const g = gameMap.get(exp.gameId);
                             if (!g) return null;
                             return (
                               <div
                                 key={exp.id}
-                                className="flex items-start justify-between gap-3 px-3 py-2.5 hover:bg-[#24282C]/40 transition-colors"
+                                className="flex items-start justify-between gap-3 px-3 py-2.5 hover:bg-[#171B22]/40 transition-colors"
                               >
                                 <button
                                   type="button"
@@ -4426,7 +4998,7 @@ export default function App() {
                                     onClick={() => openEditSession(g, exp)}
                                     title="Edit session"
                                     aria-label="Edit session"
-                                    className="p-1 rounded text-[#6E7681] hover:text-[#F0F2F4] hover:bg-[#2C3036] cursor-pointer"
+                                    className="p-1 rounded text-[#6E7681] hover:text-[#F0F2F4] hover:bg-[#1F252F] cursor-pointer"
                                   >
                                     <Edit3 className="w-3.5 h-3.5" />
                                   </button>
@@ -4464,7 +5036,7 @@ export default function App() {
                                 setBacklogSort(e.target.value as 'recent' | 'shortest')
                               }
                               aria-label="Sort backlog"
-                              className="bg-[#1D2023] border border-white/[0.08] rounded-md px-2.5 py-1.5 text-xs text-[#D1D5DB] focus:outline-none focus:border-[#5B9BF0]"
+                              className="bg-[#111419] border border-white/[0.08] rounded-md px-2.5 py-1.5 text-xs text-[#D1D5DB] focus:outline-none focus:border-[#3B93FF]"
                             >
                               <option value="recent">Recently updated</option>
                               <option value="shortest">Shortest estimate</option>
@@ -4474,7 +5046,7 @@ export default function App() {
                             <button
                               type="button"
                               onClick={pickRandomBacklog}
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium bg-[#24282C] hover:bg-[#2C3036] text-[#F0F2F4] border border-white/[0.08] cursor-pointer"
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium bg-[#171B22] hover:bg-[#1F252F] text-[#F0F2F4] border border-white/[0.08] cursor-pointer"
                             >
                               <Shuffle className="w-3.5 h-3.5" />
                               Pick Random
@@ -4492,7 +5064,7 @@ export default function App() {
                       </div>
 
                       {backlogGames.length === 0 ? (
-                        <div className="bg-[#1D2023] border border-white/[0.08] rounded-lg py-10 text-center text-xs text-[#6E7681]">
+                        <div className="bg-[#111419] border border-white/[0.08] rounded-lg py-10 text-center text-xs text-[#6E7681]">
                           Your backlog is empty.
                         </div>
                       ) : (
@@ -4517,290 +5089,659 @@ export default function App() {
                     </div>
                   )}
 
-                  {/* SUGGESTED GAMES TAB (Offline, expandable & growable catalog) */}
+                  {/* SUGGESTIONS TAB — Separated into Suggested Games & Suggested DLCs */}
                   {route === 'suggestions' && (() => {
-                    const q = famousListQuery.trim().toLowerCase();
-                    const filtered = allSuggestions.filter((entry) => {
-                      const inLib = existingTitleKeys.has(
-                        entry.title.trim().toLowerCase().replace(/\s+/g, ' ')
-                      );
+                    const isGamesTab = suggestionsKind === 'games';
+                    const normText = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ');
+
+                    // Games data
+                    const gameQuery = famousListQuery.trim().toLowerCase();
+                    const filteredGames = allSuggestions.filter((entry) => {
+                      const inLib = existingTitleKeys.has(normText(entry.title));
                       if (suggestionFilter === 'missing' && inLib) return false;
                       if (suggestionFilter === 'added' && !inLib) return false;
-                      if (!q) return true;
+                      if (!gameQuery) return true;
                       return (
-                        entry.title.toLowerCase().includes(q) ||
-                        entry.developer.toLowerCase().includes(q) ||
-                        String(entry.releaseYear).includes(q) ||
-                        (entry.aliases?.some((a) => a.toLowerCase().includes(q)) ?? false)
+                        entry.title.toLowerCase().includes(gameQuery) ||
+                        entry.developer.toLowerCase().includes(gameQuery) ||
+                        String(entry.releaseYear).includes(gameQuery) ||
+                        (entry.aliases?.some((a) => a.toLowerCase().includes(gameQuery)) ?? false)
                       );
                     });
-                    const visible = filtered.slice(0, suggestionsVisibleCount);
-                    const hasMore = filtered.length > visible.length;
-                    const addedCount = allSuggestions.filter((entry) =>
-                      existingTitleKeys.has(entry.title.trim().toLowerCase().replace(/\s+/g, ' '))
+                    const visibleGames = filteredGames.slice(0, suggestionsVisibleCount);
+                    const hasMoreGames = filteredGames.length > visibleGames.length;
+                    const addedGamesCount = allSuggestions.filter((entry) =>
+                      existingTitleKeys.has(normText(entry.title))
                     ).length;
+
+                    // DLCs data
+                    const dlcQuery = dlcListQuery.trim().toLowerCase();
+                    const getDlcStatus = (entry: FamousDlcEntry) => {
+                      const baseGame = gamesByNormalizedTitle.get(normText(entry.parentGame));
+                      const dlcAdded = baseGame
+                        ? (baseGame.dlcs || []).some(
+                            (d) => normText(d.title) === normText(entry.title)
+                          )
+                        : false;
+                      return { baseGame, dlcAdded };
+                    };
+                    const ownedBaseDlcCount = allDlcSuggestions.filter(
+                      (entry) => Boolean(gamesByNormalizedTitle.get(normText(entry.parentGame)))
+                    ).length;
+                    const addedDlcCount = allDlcSuggestions.filter(
+                      (entry) => getDlcStatus(entry).dlcAdded
+                    ).length;
+                    const filteredDlcs = allDlcSuggestions.filter((entry) => {
+                      const { baseGame, dlcAdded } = getDlcStatus(entry);
+                      if (dlcSuggestionFilter === 'owned' && !baseGame) return false;
+                      if (dlcSuggestionFilter === 'added' && !dlcAdded) return false;
+                      if (!dlcQuery) return true;
+                      return (
+                        entry.title.toLowerCase().includes(dlcQuery) ||
+                        entry.parentGame.toLowerCase().includes(dlcQuery) ||
+                        entry.developer.toLowerCase().includes(dlcQuery) ||
+                        entry.type.toLowerCase().includes(dlcQuery) ||
+                        String(entry.releaseYear).includes(dlcQuery) ||
+                        (entry.aliases?.some((a) => a.toLowerCase().includes(dlcQuery)) ?? false)
+                      );
+                    });
+                    const visibleDlcs = filteredDlcs.slice(0, dlcSuggestionsVisibleCount);
+                    const hasMoreDlcs = filteredDlcs.length > visibleDlcs.length;
 
                     return (
                       <div className="space-y-4">
-                        <div className="flex flex-wrap items-end justify-between gap-3">
-                          <div className="space-y-1">
+                        {/* Separate Games vs DLCs switcher */}
+                        <div className="flex flex-wrap items-center justify-between gap-3 pb-2 border-b border-white/[0.06]">
+                          <div className="inline-flex items-center gap-1 bg-[#111419] border border-white/[0.08] rounded-lg p-1">
+                            <button
+                              type="button"
+                              onClick={() => setSuggestionsKind('games')}
+                              className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                                isGamesTab
+                                  ? 'bg-[#1F252F] text-[#F0F2F4]'
+                                  : 'text-[#6E7681] hover:text-[#9CA3AC]'
+                              }`}
+                            >
+                              Suggested Games
+                              <span className="ml-1.5 font-num text-[11px] opacity-75">
+                                {formatNumber(allSuggestions.length)}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setSuggestionsKind('dlcs')}
+                              className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                                !isGamesTab
+                                  ? 'bg-[#1F252F] text-[#F0F2F4]'
+                                  : 'text-[#6E7681] hover:text-[#9CA3AC]'
+                              }`}
+                            >
+                              Suggested DLCs
+                              <span className="ml-1.5 font-num text-[11px] opacity-75">
+                                {formatNumber(allDlcSuggestions.length)}
+                              </span>
+                            </button>
+                          </div>
+
+                          {isGamesTab ? (
+                            <div className="flex flex-wrap items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setSuggestionsExpandedView((prev) => !prev)}
+                                className="px-3 py-1.5 rounded-md text-xs font-medium bg-[#171B22] hover:bg-[#1F252F] text-[#F0F2F4] border border-white/[0.08] cursor-pointer"
+                              >
+                                {suggestionsExpandedView ? 'Compact Height' : 'Expand List'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setNewSugOpen((prev) => !prev)}
+                                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md text-xs font-semibold btn-primary cursor-pointer"
+                              >
+                                <Plus className="w-3.5 h-3.5" />
+                                {newSugOpen ? 'Close Form' : 'Add Game Suggestion'}
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="flex flex-wrap items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setDlcSuggestionsExpandedView((prev) => !prev)}
+                                className="px-3 py-1.5 rounded-md text-xs font-medium bg-[#171B22] hover:bg-[#1F252F] text-[#F0F2F4] border border-white/[0.08] cursor-pointer"
+                              >
+                                {dlcSuggestionsExpandedView ? 'Compact Height' : 'Expand List'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setNewDlcSugOpen((prev) => !prev)}
+                                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md text-xs font-semibold btn-primary cursor-pointer"
+                              >
+                                <Plus className="w-3.5 h-3.5" />
+                                {newDlcSugOpen ? 'Close Form' : 'Add DLC Suggestion'}
+                              </button>
+                            </div>
+                          )}
+                        </div>
+
+                        {isGamesTab ? (
+                          <>
                             <p className="text-xs text-[#9CA3AC]">
-                              Offline suggested titles — only{' '}
-                              <strong className="text-[#F0F2F4] font-medium">title</strong>,{' '}
-                              <strong className="text-[#F0F2F4] font-medium">developer</strong>, and{' '}
-                              <strong className="text-[#F0F2F4] font-medium">release year</strong>.{' '}
-                              <span className="font-num text-[#F0F2F4]">{addedCount}</span> /{' '}
+                              Base and standalone games only —{' '}
+                              <span className="font-num text-[#F0F2F4]">{addedGamesCount}</span> /{' '}
                               <span className="font-num text-[#F0F2F4]">
                                 {allSuggestions.length}
                               </span>{' '}
                               already in your library.
                             </p>
-                          </div>
 
-                          <div className="flex flex-wrap items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() => setSuggestionsExpandedView((prev) => !prev)}
-                              className="px-3 py-1.5 rounded-md text-xs font-medium bg-[#24282C] hover:bg-[#2C3036] text-[#F0F2F4] border border-white/[0.08] cursor-pointer"
-                            >
-                              {suggestionsExpandedView ? 'Compact Height' : 'Expand List'}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setNewSugOpen((prev) => !prev)}
-                              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md text-xs font-semibold btn-primary cursor-pointer"
-                            >
-                              <Plus className="w-3.5 h-3.5" />
-                              {newSugOpen ? 'Close Form' : 'Add Suggestion'}
-                            </button>
-                          </div>
-                        </div>
+                            {newSugOpen && (
+                              <form
+                                onSubmit={handleAddCustomSuggestion}
+                                className="bg-[#111419] border border-white/[0.1] rounded-lg p-4 grid grid-cols-1 sm:grid-cols-4 gap-3 items-end"
+                              >
+                                <div className="sm:col-span-2">
+                                  <label className="block text-[11px] font-medium text-[#9CA3AC] mb-1">
+                                    Game Title *
+                                  </label>
+                                  <input
+                                    type="text"
+                                    required
+                                    value={newSugTitle}
+                                    onChange={(e) => setNewSugTitle(e.target.value)}
+                                    placeholder="e.g. Hades II"
+                                    className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-1.5 text-xs text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-[11px] font-medium text-[#9CA3AC] mb-1">
+                                    Developer *
+                                  </label>
+                                  <input
+                                    type="text"
+                                    required
+                                    value={newSugDev}
+                                    onChange={(e) => setNewSugDev(e.target.value)}
+                                    placeholder="e.g. Supergiant Games"
+                                    className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-1.5 text-xs text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
+                                  />
+                                </div>
+                                <div className="flex items-end gap-2">
+                                  <div className="flex-1 min-w-0">
+                                    <label className="block text-[11px] font-medium text-[#9CA3AC] mb-1">
+                                      Year *
+                                    </label>
+                                    <input
+                                      type="number"
+                                      required
+                                      min={1950}
+                                      max={2099}
+                                      value={newSugYear}
+                                      onChange={(e) => setNewSugYear(e.target.value)}
+                                      placeholder="2025"
+                                      className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-1.5 text-xs font-num text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
+                                    />
+                                  </div>
+                                  <button
+                                    type="submit"
+                                    className="px-3.5 py-1.5 rounded-md text-xs font-semibold btn-primary shrink-0 cursor-pointer"
+                                  >
+                                    Save
+                                  </button>
+                                </div>
+                              </form>
+                            )}
 
-                        {newSugOpen && (
-                          <form
-                            onSubmit={handleAddCustomSuggestion}
-                            className="bg-[#1D2023] border border-white/[0.1] rounded-lg p-4 grid grid-cols-1 sm:grid-cols-4 gap-3 items-end"
-                          >
-                            <div className="sm:col-span-2">
-                              <label className="block text-[11px] font-medium text-[#9CA3AC] mb-1">
-                                Game Title *
-                              </label>
-                              <input
-                                type="text"
-                                required
-                                value={newSugTitle}
-                                onChange={(e) => setNewSugTitle(e.target.value)}
-                                placeholder="e.g. Hades II"
-                                className="w-full bg-[#16181A] border border-white/[0.08] rounded-md px-3 py-1.5 text-xs text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#5B9BF0]"
-                              />
-                            </div>
-                            <div>
-                              <label className="block text-[11px] font-medium text-[#9CA3AC] mb-1">
-                                Developer *
-                              </label>
-                              <input
-                                type="text"
-                                required
-                                value={newSugDev}
-                                onChange={(e) => setNewSugDev(e.target.value)}
-                                placeholder="e.g. Supergiant Games"
-                                className="w-full bg-[#16181A] border border-white/[0.08] rounded-md px-3 py-1.5 text-xs text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#5B9BF0]"
-                              />
-                            </div>
-                            <div className="flex items-end gap-2">
-                              <div className="flex-1 min-w-0">
-                                <label className="block text-[11px] font-medium text-[#9CA3AC] mb-1">
-                                  Year *
-                                </label>
+                            <div className="flex flex-wrap items-center justify-between gap-3">
+                              <div className="relative flex-1 min-w-[220px] max-w-md">
+                                <Search className="w-3.5 h-3.5 text-[#6E7681] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                                 <input
-                                  type="number"
-                                  required
-                                  min={1950}
-                                  max={2099}
-                                  value={newSugYear}
-                                  onChange={(e) => setNewSugYear(e.target.value)}
-                                  placeholder="2025"
-                                  className="w-full bg-[#16181A] border border-white/[0.08] rounded-md px-3 py-1.5 text-xs font-num text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#5B9BF0]"
+                                  type="text"
+                                  value={famousListQuery}
+                                  onChange={(e) => {
+                                    setFamousListQuery(e.target.value);
+                                    setSuggestionsVisibleCount(40);
+                                  }}
+                                  placeholder="Search game title, alias (e.g. GTA, BG3), developer, or year..."
+                                  className="w-full bg-[#111419] border border-white/[0.08] rounded-md pl-8 pr-3 py-1.5 text-xs text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
                                 />
                               </div>
-                              <button
-                                type="submit"
-                                className="px-3.5 py-1.5 rounded-md text-xs font-semibold btn-primary shrink-0 cursor-pointer"
-                              >
-                                Save
-                              </button>
+
+                              <div className="flex items-center gap-1 bg-[#111419] border border-white/[0.08] rounded-md p-0.5">
+                                {(
+                                  [
+                                    { id: 'all', label: `All (${allSuggestions.length})` },
+                                    {
+                                      id: 'missing',
+                                      label: `Not Added (${allSuggestions.length - addedGamesCount})`,
+                                    },
+                                    { id: 'added', label: `In Library (${addedGamesCount})` },
+                                  ] as const
+                                ).map((f) => (
+                                  <button
+                                    key={f.id}
+                                    type="button"
+                                    onClick={() => {
+                                      setSuggestionFilter(f.id);
+                                      setSuggestionsVisibleCount(40);
+                                    }}
+                                    className={`px-2.5 py-1 rounded text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                                      suggestionFilter === f.id
+                                        ? 'bg-[#1F252F] text-[#F0F2F4]'
+                                        : 'text-[#6E7681] hover:text-[#9CA3AC]'
+                                    }`}
+                                  >
+                                    {f.label}
+                                  </button>
+                                ))}
+                              </div>
                             </div>
-                          </form>
-                        )}
 
-                        <div className="flex flex-wrap items-center justify-between gap-3">
-                          <div className="relative flex-1 min-w-[220px] max-w-md">
-                            <Search className="w-3.5 h-3.5 text-[#6E7681] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                            <input
-                              type="text"
-                              value={famousListQuery}
-                              onChange={(e) => {
-                                setFamousListQuery(e.target.value);
-                                setSuggestionsVisibleCount(40);
-                              }}
-                              placeholder="Search title, alias (e.g. GTA, BG3), developer, or year..."
-                              className="w-full bg-[#1D2023] border border-white/[0.08] rounded-md pl-8 pr-3 py-1.5 text-xs text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#5B9BF0]"
-                            />
-                          </div>
-
-                          <div className="flex items-center gap-1 bg-[#1D2023] border border-white/[0.08] rounded-md p-0.5">
-                            {(
-                              [
-                                { id: 'all', label: `All (${allSuggestions.length})` },
-                                {
-                                  id: 'missing',
-                                  label: `Not Added (${allSuggestions.length - addedCount})`,
-                                },
-                                { id: 'added', label: `In Library (${addedCount})` },
-                              ] as const
-                            ).map((f) => (
-                              <button
-                                key={f.id}
-                                type="button"
-                                onClick={() => {
-                                  setSuggestionFilter(f.id);
-                                  setSuggestionsVisibleCount(40);
-                                }}
-                                className={`px-2.5 py-1 rounded text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                                  suggestionFilter === f.id
-                                    ? 'bg-[#2C3036] text-[#F0F2F4]'
-                                    : 'text-[#6E7681] hover:text-[#9CA3AC]'
-                                }`}
+                            <div className="border border-white/[0.08] rounded-lg bg-[#111419] overflow-hidden">
+                              <div
+                                className={
+                                  suggestionsExpandedView ? 'max-h-none' : 'max-h-[460px] overflow-y-auto'
+                                }
                               >
-                                {f.label}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-
-                        <div className="border border-white/[0.08] rounded-lg bg-[#1D2023] overflow-hidden">
-                          <div
-                            className={
-                              suggestionsExpandedView ? 'max-h-none' : 'max-h-[460px] overflow-y-auto'
-                            }
-                          >
-                            <table className="w-full text-left border-collapse">
-                              <thead className="sticky top-0 bg-[#191C1F] border-b border-white/[0.08]">
-                                <tr className="text-[11px] text-[#6E7681] font-medium">
-                                  <th className="py-2.5 px-4">Title</th>
-                                  <th className="py-2.5 px-4">Developer</th>
-                                  <th className="py-2.5 px-4 text-right w-20">Year</th>
-                                  <th className="py-2.5 px-4 text-right w-28" />
-                                </tr>
-                              </thead>
-                              <tbody className="divide-y divide-white/[0.05] text-xs">
-                                {visible.length === 0 ? (
-                                  <tr>
-                                    <td
-                                      colSpan={4}
-                                      className="py-10 text-center text-xs text-[#6E7681]"
-                                    >
-                                      No matching suggested games.
-                                    </td>
-                                  </tr>
-                                ) : (
-                                  visible.map((entry) => {
-                                    const entryKey = `${entry.title.trim().toLowerCase()}|${entry.releaseYear}`;
-                                    const isCustom = customSuggestionKeys.has(entryKey);
-                                    const inLibrary = existingTitleKeys.has(
-                                      entry.title.trim().toLowerCase().replace(/\s+/g, ' ')
-                                    );
-                                    return (
-                                      <tr
-                                        key={entryKey}
-                                        className="hover:bg-[#24282C]/60 transition-colors"
-                                      >
-                                        <td className="py-2.5 px-4 text-[#F0F2F4] font-medium">
-                                          {entry.title}
-                                          {entry.aliases && entry.aliases.length > 0 && (
-                                            <span className="ml-2 text-[11px] font-normal text-[#6E7681]">
-                                              {entry.aliases.slice(0, 2).join(', ')}
-                                            </span>
-                                          )}
-                                        </td>
-                                        <td className="py-2.5 px-4 text-[#9CA3AC]">
-                                          {entry.developer}
-                                        </td>
-                                        <td className="py-2.5 px-4 text-right font-num text-[#9CA3AC]">
-                                          {entry.releaseYear}
-                                        </td>
-                                        <td className="py-2.5 px-4 text-right">
-                                          <div className="inline-flex items-center gap-3">
-                                            {isCustom && (
-                                              <button
-                                                type="button"
-                                                onClick={() => handleDeleteCustomSuggestion(entry)}
-                                                className="text-[11px] text-[#6E7681] hover:text-[#D96B6B] cursor-pointer"
-                                                title="Remove custom suggestion"
-                                              >
-                                                Remove
-                                              </button>
-                                            )}
-                                            {inLibrary ? (
-                                              <span className="text-[11px] text-[#7AC491]">
-                                                Added
-                                              </span>
-                                            ) : (
-                                              <button
-                                                type="button"
-                                                onClick={() => openAddFromSuggestion(entry)}
-                                                className="text-[11px] font-medium text-[#7AB0F5] hover:underline cursor-pointer whitespace-nowrap"
-                                              >
-                                                + Add
-                                              </button>
-                                            )}
-                                          </div>
+                                <table className="w-full text-left border-collapse">
+                                  <thead className="sticky top-0 bg-[#0B0D11] border-b border-white/[0.08]">
+                                    <tr className="text-[11px] text-[#6E7681] font-medium">
+                                      <th className="py-2.5 px-4">Title</th>
+                                      <th className="py-2.5 px-4">Developer</th>
+                                      <th className="py-2.5 px-4 text-right w-20">Year</th>
+                                      <th className="py-2.5 px-4 text-right w-28" />
+                                    </tr>
+                                  </thead>
+                                  <tbody className="divide-y divide-white/[0.05] text-xs">
+                                    {visibleGames.length === 0 ? (
+                                      <tr>
+                                        <td
+                                          colSpan={4}
+                                          className="py-10 text-center text-xs text-[#6E7681]"
+                                        >
+                                          No matching suggested games.
                                         </td>
                                       </tr>
-                                    );
-                                  })
-                                )}
-                              </tbody>
-                            </table>
-                          </div>
-                        </div>
+                                    ) : (
+                                      visibleGames.map((entry) => {
+                                        const entryKey = `${entry.title.trim().toLowerCase()}|${entry.releaseYear}`;
+                                        const isCustom = customSuggestionKeys.has(entryKey);
+                                        const inLibrary = existingTitleKeys.has(normText(entry.title));
+                                        return (
+                                          <tr
+                                            key={entryKey}
+                                            className="hover:bg-[#171B22]/60 transition-colors"
+                                          >
+                                            <td className="py-2.5 px-4 text-[#F0F2F4] font-medium">
+                                              {entry.title}
+                                              {entry.aliases && entry.aliases.length > 0 && (
+                                                <span className="ml-2 text-[11px] font-normal text-[#6E7681]">
+                                                  {entry.aliases.slice(0, 2).join(', ')}
+                                                </span>
+                                              )}
+                                            </td>
+                                            <td className="py-2.5 px-4 text-[#9CA3AC]">
+                                              {entry.developer}
+                                            </td>
+                                            <td className="py-2.5 px-4 text-right font-num text-[#9CA3AC]">
+                                              {entry.releaseYear}
+                                            </td>
+                                            <td className="py-2.5 px-4 text-right">
+                                              <div className="inline-flex items-center gap-3">
+                                                {isCustom && (
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => handleDeleteCustomSuggestion(entry)}
+                                                    className="text-[11px] text-[#6E7681] hover:text-[#D96B6B] cursor-pointer"
+                                                    title="Remove custom game suggestion"
+                                                  >
+                                                    Remove
+                                                  </button>
+                                                )}
+                                                {inLibrary ? (
+                                                  <span className="text-[11px] text-[#7AC491]">
+                                                    Added
+                                                  </span>
+                                                ) : (
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => openAddFromSuggestion(entry)}
+                                                    className="text-[11px] font-medium text-[#78B9FF] hover:underline cursor-pointer whitespace-nowrap"
+                                                  >
+                                                    + Add
+                                                  </button>
+                                                )}
+                                              </div>
+                                            </td>
+                                          </tr>
+                                        );
+                                      })
+                                    )}
+                                  </tbody>
+                                </table>
+                              </div>
+                            </div>
 
-                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#6E7681]">
-                          <span className="font-num">
-                            Showing {visible.length} of {filtered.length}
-                          </span>
-                          <div className="flex items-center gap-2">
-                            {hasMore && (
-                              <>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setSuggestionsVisibleCount((prev) => prev + 50)
-                                  }
-                                  className="px-3 py-1.5 rounded-md bg-[#24282C] hover:bg-[#2C3036] text-[#F0F2F4] border border-white/[0.08] cursor-pointer"
-                                >
-                                  Show 50 More
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setSuggestionsVisibleCount(filtered.length)}
-                                  className="px-3 py-1.5 rounded-md bg-[#24282C] hover:bg-[#2C3036] text-[#F0F2F4] border border-white/[0.08] cursor-pointer"
-                                >
-                                  Show All ({filtered.length})
-                                </button>
-                              </>
-                            )}
-                            {!hasMore && filtered.length > 40 && (
-                              <button
-                                type="button"
-                                onClick={() => setSuggestionsVisibleCount(40)}
-                                className="px-3 py-1.5 rounded-md bg-[#24282C] hover:bg-[#2C3036] text-[#9CA3AC] hover:text-[#F0F2F4] border border-white/[0.08] cursor-pointer"
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#6E7681]">
+                              <span className="font-num">
+                                Showing {visibleGames.length} of {filteredGames.length}
+                              </span>
+                              <div className="flex items-center gap-2">
+                                {hasMoreGames && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setSuggestionsVisibleCount((prev) => prev + 50)
+                                      }
+                                      className="px-3 py-1.5 rounded-md bg-[#171B22] hover:bg-[#1F252F] text-[#F0F2F4] border border-white/[0.08] cursor-pointer"
+                                    >
+                                      Show 50 More
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setSuggestionsVisibleCount(filteredGames.length)}
+                                      className="px-3 py-1.5 rounded-md bg-[#171B22] hover:bg-[#1F252F] text-[#F0F2F4] border border-white/[0.08] cursor-pointer"
+                                    >
+                                      Show All ({filteredGames.length})
+                                    </button>
+                                  </>
+                                )}
+                                {!hasMoreGames && filteredGames.length > 40 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setSuggestionsVisibleCount(40)}
+                                    className="px-3 py-1.5 rounded-md bg-[#171B22] hover:bg-[#1F252F] text-[#9CA3AC] hover:text-[#F0F2F4] border border-white/[0.08] cursor-pointer"
+                                  >
+                                    Collapse to 40
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          </>
+                        ) : (
+                          <>
+                            <p className="text-xs text-[#9CA3AC]">
+                              Offline DLCs, expansions, and season passes linked to their base game —{' '}
+                              <span className="font-num text-[#F0F2F4]">{addedDlcCount}</span> added ·{' '}
+                              <span className="font-num text-[#F0F2F4]">{ownedBaseDlcCount}</span> match
+                              games in your library.
+                            </p>
+
+                            {newDlcSugOpen && (
+                              <form
+                                onSubmit={handleAddCustomDlcSuggestion}
+                                className="bg-[#111419] border border-white/[0.1] rounded-lg p-4 grid grid-cols-1 sm:grid-cols-6 gap-3 items-end"
                               >
-                                Collapse to 40
-                              </button>
+                                <div className="sm:col-span-2">
+                                  <label className="block text-[11px] font-medium text-[#9CA3AC] mb-1">
+                                    DLC / Expansion Title *
+                                  </label>
+                                  <input
+                                    type="text"
+                                    required
+                                    value={newDlcSugTitle}
+                                    onChange={(e) => setNewDlcSugTitle(e.target.value)}
+                                    placeholder="e.g. Shadow of the Erdtree"
+                                    className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-1.5 text-xs text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
+                                  />
+                                </div>
+                                <div className="sm:col-span-2">
+                                  <label className="block text-[11px] font-medium text-[#9CA3AC] mb-1">
+                                    Base Game *
+                                  </label>
+                                  <input
+                                    type="text"
+                                    required
+                                    value={newDlcSugParent}
+                                    onChange={(e) => setNewDlcSugParent(e.target.value)}
+                                    placeholder="e.g. Elden Ring"
+                                    className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-1.5 text-xs text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-[11px] font-medium text-[#9CA3AC] mb-1">
+                                    Type
+                                  </label>
+                                  <select
+                                    value={newDlcSugType}
+                                    onChange={(e) => setNewDlcSugType(e.target.value as DlcType)}
+                                    className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-1.5 text-xs text-[#F0F2F4] focus:outline-none focus:border-[#3B93FF]"
+                                  >
+                                    {DLC_TYPES.map((t) => (
+                                      <option key={t} value={t}>
+                                        {t}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+                                <div>
+                                  <label className="block text-[11px] font-medium text-[#9CA3AC] mb-1">
+                                    Year *
+                                  </label>
+                                  <input
+                                    type="number"
+                                    required
+                                    min={1950}
+                                    max={2099}
+                                    value={newDlcSugYear}
+                                    onChange={(e) => setNewDlcSugYear(e.target.value)}
+                                    placeholder="2024"
+                                    className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-1.5 text-xs font-num text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
+                                  />
+                                </div>
+                                <div className="sm:col-span-5">
+                                  <label className="block text-[11px] font-medium text-[#9CA3AC] mb-1">
+                                    Developer *
+                                  </label>
+                                  <input
+                                    type="text"
+                                    required
+                                    value={newDlcSugDev}
+                                    onChange={(e) => setNewDlcSugDev(e.target.value)}
+                                    placeholder="e.g. FromSoftware"
+                                    className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-1.5 text-xs text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
+                                  />
+                                </div>
+                                <div className="flex justify-end">
+                                  <button
+                                    type="submit"
+                                    className="w-full px-3.5 py-1.5 rounded-md text-xs font-semibold btn-primary cursor-pointer"
+                                  >
+                                    Save
+                                  </button>
+                                </div>
+                              </form>
                             )}
-                          </div>
-                        </div>
+
+                            <div className="flex flex-wrap items-center justify-between gap-3">
+                              <div className="relative flex-1 min-w-[220px] max-w-md">
+                                <Search className="w-3.5 h-3.5 text-[#6E7681] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                                <input
+                                  type="text"
+                                  value={dlcListQuery}
+                                  onChange={(e) => {
+                                    setDlcListQuery(e.target.value);
+                                    setDlcSuggestionsVisibleCount(40);
+                                  }}
+                                  placeholder="Search DLC title, base game, type, developer, or year..."
+                                  className="w-full bg-[#111419] border border-white/[0.08] rounded-md pl-8 pr-3 py-1.5 text-xs text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
+                                />
+                              </div>
+
+                              <div className="flex items-center gap-1 bg-[#111419] border border-white/[0.08] rounded-md p-0.5">
+                                {(
+                                  [
+                                    { id: 'all', label: `All (${allDlcSuggestions.length})` },
+                                    { id: 'owned', label: `For My Games (${ownedBaseDlcCount})` },
+                                    { id: 'added', label: `Added (${addedDlcCount})` },
+                                  ] as const
+                                ).map((f) => (
+                                  <button
+                                    key={f.id}
+                                    type="button"
+                                    onClick={() => {
+                                      setDlcSuggestionFilter(f.id);
+                                      setDlcSuggestionsVisibleCount(40);
+                                    }}
+                                    className={`px-2.5 py-1 rounded text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                                      dlcSuggestionFilter === f.id
+                                        ? 'bg-[#1F252F] text-[#F0F2F4]'
+                                        : 'text-[#6E7681] hover:text-[#9CA3AC]'
+                                    }`}
+                                  >
+                                    {f.label}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+
+                            <div className="border border-white/[0.08] rounded-lg bg-[#111419] overflow-hidden">
+                              <div
+                                className={
+                                  dlcSuggestionsExpandedView ? 'max-h-none' : 'max-h-[460px] overflow-y-auto'
+                                }
+                              >
+                                <table className="w-full text-left border-collapse">
+                                  <thead className="sticky top-0 bg-[#0B0D11] border-b border-white/[0.08]">
+                                    <tr className="text-[11px] text-[#6E7681] font-medium">
+                                      <th className="py-2.5 px-4">DLC Title</th>
+                                      <th className="py-2.5 px-4">Base Game</th>
+                                      <th className="py-2.5 px-4 w-28">Type</th>
+                                      <th className="py-2.5 px-4">Developer</th>
+                                      <th className="py-2.5 px-4 text-right w-20">Year</th>
+                                      <th className="py-2.5 px-4 text-right w-36" />
+                                    </tr>
+                                  </thead>
+                                  <tbody className="divide-y divide-white/[0.05] text-xs">
+                                    {visibleDlcs.length === 0 ? (
+                                      <tr>
+                                        <td
+                                          colSpan={6}
+                                          className="py-10 text-center text-xs text-[#6E7681]"
+                                        >
+                                          No matching suggested DLCs.
+                                        </td>
+                                      </tr>
+                                    ) : (
+                                      visibleDlcs.map((entry) => {
+                                        const entryKey = `${entry.parentGame.trim().toLowerCase()}|${entry.title.trim().toLowerCase()}|${entry.releaseYear}`;
+                                        const isCustom = customDlcSuggestionKeys.has(entryKey);
+                                        const { baseGame, dlcAdded } = getDlcStatus(entry);
+                                        return (
+                                          <tr
+                                            key={entryKey}
+                                            className="hover:bg-[#171B22]/60 transition-colors"
+                                          >
+                                            <td className="py-2.5 px-4 text-[#F0F2F4] font-medium">
+                                              {entry.title}
+                                              {entry.aliases && entry.aliases.length > 0 && (
+                                                <span className="ml-2 text-[11px] font-normal text-[#6E7681]">
+                                                  {entry.aliases.slice(0, 2).join(', ')}
+                                                </span>
+                                              )}
+                                            </td>
+                                            <td className="py-2.5 px-4">
+                                              {baseGame ? (
+                                                <button
+                                                  type="button"
+                                                  onClick={() => navigate('game', { gameId: baseGame.id })}
+                                                  className="text-[#78B9FF] hover:underline cursor-pointer text-left"
+                                                >
+                                                  {entry.parentGame}
+                                                </button>
+                                              ) : (
+                                                <span className="text-[#9CA3AC]">{entry.parentGame}</span>
+                                              )}
+                                            </td>
+                                            <td className="py-2.5 px-4 text-[#9CA3AC]">{entry.type}</td>
+                                            <td className="py-2.5 px-4 text-[#9CA3AC]">
+                                              {entry.developer}
+                                            </td>
+                                            <td className="py-2.5 px-4 text-right font-num text-[#9CA3AC]">
+                                              {entry.releaseYear}
+                                            </td>
+                                            <td className="py-2.5 px-4 text-right">
+                                              <div className="inline-flex items-center gap-3">
+                                                {isCustom && (
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => handleDeleteCustomDlcSuggestion(entry)}
+                                                    className="text-[11px] text-[#6E7681] hover:text-[#D96B6B] cursor-pointer"
+                                                    title="Remove custom DLC suggestion"
+                                                  >
+                                                    Remove
+                                                  </button>
+                                                )}
+                                                {dlcAdded ? (
+                                                  <span className="text-[11px] text-[#7AC491]">
+                                                    Added
+                                                  </span>
+                                                ) : baseGame ? (
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => void handleAddDlcFromSuggestion(entry)}
+                                                    className="text-[11px] font-medium text-[#78B9FF] hover:underline cursor-pointer whitespace-nowrap"
+                                                  >
+                                                    + Add DLC
+                                                  </button>
+                                                ) : (
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => void handleAddDlcFromSuggestion(entry)}
+                                                    className="text-[11px] text-[#9CA3AC] hover:text-[#F0F2F4] hover:underline cursor-pointer whitespace-nowrap"
+                                                    title={`Add ${entry.parentGame} first`}
+                                                  >
+                                                    + Base Game
+                                                  </button>
+                                                )}
+                                              </div>
+                                            </td>
+                                          </tr>
+                                        );
+                                      })
+                                    )}
+                                  </tbody>
+                                </table>
+                              </div>
+                            </div>
+
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#6E7681]">
+                              <span className="font-num">
+                                Showing {visibleDlcs.length} of {filteredDlcs.length}
+                              </span>
+                              <div className="flex items-center gap-2">
+                                {hasMoreDlcs && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setDlcSuggestionsVisibleCount((prev) => prev + 50)
+                                      }
+                                      className="px-3 py-1.5 rounded-md bg-[#171B22] hover:bg-[#1F252F] text-[#F0F2F4] border border-white/[0.08] cursor-pointer"
+                                    >
+                                      Show 50 More
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setDlcSuggestionsVisibleCount(filteredDlcs.length)}
+                                      className="px-3 py-1.5 rounded-md bg-[#171B22] hover:bg-[#1F252F] text-[#F0F2F4] border border-white/[0.08] cursor-pointer"
+                                    >
+                                      Show All ({filteredDlcs.length})
+                                    </button>
+                                  </>
+                                )}
+                                {!hasMoreDlcs && filteredDlcs.length > 40 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setDlcSuggestionsVisibleCount(40)}
+                                    className="px-3 py-1.5 rounded-md bg-[#171B22] hover:bg-[#1F252F] text-[#9CA3AC] hover:text-[#F0F2F4] border border-white/[0.08] cursor-pointer"
+                                  >
+                                    Collapse to 40
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          </>
+                        )}
                       </div>
                     );
                   })()}
@@ -4810,33 +5751,53 @@ export default function App() {
                 );
               })()}
 
-              {/* SETTINGS — compact VS Code-style preferences */}
+              {/* SETTINGS — categorized preferences */}
               {route === 'settings' && (() => {
                 const q = settingsSearch.trim().toLowerCase();
                 const isSearching = q.length > 0;
                 const matchText = (text: string) =>
                   !isSearching || text.toLowerCase().includes(q);
-                const showCat = (cat: 'display' | 'backup' | 'maintenance' | 'plugins' | 'system') =>
-                  isSearching || settingsCategory === 'all' || settingsCategory === cat;
+                const showCat = (
+                  cat: 'display' | 'data' | 'cloud' | 'maintenance' | 'plugins' | 'apis' | 'shortcuts'
+                ) => isSearching || settingsCategory === 'all' || settingsCategory === cat;
 
+                const showDisplayMode =
+                  showCat('display') &&
+                  matchText('display color mode dark light theme appearance palette obsidian ocean forest sunset rose');
                 const showDisplayGrid =
                   showCat('display') &&
                   matchText('display poster grid size density compact medium large library');
+                const showDisplayCards =
+                  showCat('display') &&
+                  matchText('display card corner radius sharp rounded soft poster metadata score year overlay reduced motion animation');
                 const showDisplayStorage =
                   showCat('display') &&
                   matchText('display storage local indexeddb portable archive usage backup');
-                const showBackupExport =
-                  showCat('backup') &&
-                  matchText('backup export json csv spreadsheet portable v5');
-                const showBackupImport =
-                  showCat('backup') &&
-                  matchText('backup import restore json csv bulk list merge replace');
+
+                const showDataExport =
+                  showCat('data') &&
+                  matchText('data backup export json csv spreadsheet portable v5');
+                const showDataImport =
+                  showCat('data') &&
+                  matchText('data backup import restore json csv bulk list merge replace');
+                const showDataSample =
+                  showCat('data') &&
+                  matchText('data backup sample demo reset replace load');
+                const showDataClear =
+                  showCat('data') &&
+                  matchText('data backup clear archive delete remove wipe');
+
+                const showCloudSync =
+                  showCat('cloud') &&
+                  matchText('cloud sync google drive onedrive dropbox custom folder backup restore account');
+
                 const showMaintAudit =
                   showCat('maintenance') &&
-                  matchText('maintenance audit missing cover year dev price unverified backup');
+                  matchText('maintenance audit missing cover year dev price unverified');
                 const showMaintDupes =
                   showCat('maintenance') &&
                   matchText('maintenance duplicates copies titles');
+
                 const visiblePlugins = showCat('plugins')
                   ? PLUGIN_DEFINITIONS.filter((p) =>
                       matchText(`plugins ${p.name} ${p.detail} ${p.description}`)
@@ -4845,65 +5806,92 @@ export default function App() {
                 const showMetaAuto =
                   showCat('plugins') &&
                   matchText('plugins metadata automation auto sync disabled');
-                const showFreeApis =
-                  plugins.metadataApis &&
-                  showCat('plugins') &&
-                  matchText('plugins free game apis directory endpoint no key');
-                const showSysShortcuts =
-                  showCat('system') &&
-                  matchText('system keyboard shortcuts hotkeys keys windows');
-                const showSysSample =
-                  showCat('system') &&
-                  matchText('system sample data demo reset replace');
-                const showSysClear =
-                  showCat('system') &&
-                  matchText('system clear archive delete remove wipe data');
+
+                const visibleApiGroups = showCat('apis')
+                  ? API_GROUPS.map((group) => ({
+                      ...group,
+                      items: group.items.filter((item) => {
+                        if (apiAuthFilter !== 'all' && item.authType !== apiAuthFilter) return false;
+                        return matchText(
+                          `api apis ${group.label} ${item.name} ${item.bestFor} ${item.endpointPreview} ${item.envHint || ''}`
+                        );
+                      }),
+                    })).filter((g) => g.items.length > 0)
+                  : [];
+                const showApisSection = showCat('apis') && (visibleApiGroups.length > 0 || !isSearching);
+
+                const showShortcuts =
+                  showCat('shortcuts') &&
+                  matchText(
+                    `keyboard shortcuts hotkeys keys windows ${KEYBOARD_SHORTCUTS.map((s) => `${s.key} ${s.desc}`).join(' ')}`
+                  );
 
                 const anyVisible =
+                  showDisplayMode ||
                   showDisplayGrid ||
+                  showDisplayCards ||
                   showDisplayStorage ||
-                  showBackupExport ||
-                  showBackupImport ||
+                  showDataExport ||
+                  showDataImport ||
+                  showDataSample ||
+                  showDataClear ||
+                  showCloudSync ||
                   showMaintAudit ||
                   showMaintDupes ||
                   visiblePlugins.length > 0 ||
                   showMetaAuto ||
-                  showFreeApis ||
-                  showSysShortcuts ||
-                  showSysSample ||
-                  showSysClear;
+                  visibleApiGroups.length > 0 ||
+                  showShortcuts;
 
                 const categories = [
-                  { id: 'display', label: 'Display' },
-                  { id: 'backup', label: 'Backup' },
-                  { id: 'maintenance', label: 'Maintenance' },
-                  { id: 'plugins', label: 'Plugins' },
-                  { id: 'system', label: 'System' },
+                  { id: 'display', label: 'Display', icon: Palette },
+                  { id: 'data', label: 'Data', icon: Database },
+                  { id: 'cloud', label: 'Cloud Sync', icon: Cloud },
+                  { id: 'maintenance', label: 'Maintenance', icon: ShieldCheck },
+                  { id: 'plugins', label: 'Plugins', icon: Puzzle },
+                  { id: 'apis', label: 'APIs', icon: Globe },
+                  { id: 'shortcuts', label: 'Shortcuts', icon: Keyboard },
                 ] as const;
 
+                const totalApiCount = API_GROUPS.reduce((sum, g) => sum + g.items.length, 0);
+                const noKeyApiCount = API_GROUPS.reduce(
+                  (sum, g) => sum + g.items.filter((i) => i.authType === 'no-key').length,
+                  0
+                );
+                const keyedApiCount = totalApiCount - noKeyApiCount;
+
                 return (
-                  <div className="animate-fade-up pb-8 max-w-[880px] mx-auto space-y-3">
+                  <div className="animate-fade-up pb-10 max-w-[960px] mx-auto space-y-4">
+                    <input
+                      ref={importInputRef}
+                      type="file"
+                      accept=".json,application/json"
+                      onChange={(e) => void handleImportFile(e)}
+                      className="hidden"
+                    />
                     {/* Top Search Bar */}
-                    <div className="flex flex-col sm:flex-row sm:items-center gap-2 pb-2.5 border-b border-white/[0.08]">
-                      <div className="flex items-baseline gap-2 shrink-0 sm:w-[144px]">
-                        <h1 className="text-base font-semibold text-[#F0F2F4]">Settings</h1>
-                        <span className="text-[10px] text-[#6E7681]">Local</span>
+                    <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 pb-3 border-b border-[var(--border-subtle)]">
+                      <div className="flex items-baseline gap-2 shrink-0 sm:w-[164px]">
+                        <h1 className="text-base font-semibold text-[var(--text-primary)]">
+                          Settings
+                        </h1>
+                        <span className="text-[10px] text-[var(--text-muted)]">Local</span>
                       </div>
                       <div className="relative flex-1 min-w-0">
-                        <Search className="w-3.5 h-3.5 text-[#6E7681] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                         <input
                           type="text"
                           value={settingsSearch}
                           onChange={(e) => setSettingsSearch(e.target.value)}
                           placeholder="Search settings..."
-                          className="w-full bg-[#121416] border border-white/[0.1] rounded pl-8 pr-7 py-1 text-xs text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#5B9BF0]"
+                          className="w-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-md pl-8 pr-7 py-1.5 text-xs text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
                         />
                         {settingsSearch && (
                           <button
                             type="button"
                             onClick={() => setSettingsSearch('')}
                             aria-label="Clear settings search"
-                            className="absolute right-2 top-1/2 -translate-y-1/2 text-[#6E7681] hover:text-[#F0F2F4] cursor-pointer"
+                            className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
                           >
                             <X className="w-3 h-3" />
                           </button>
@@ -4911,13 +5899,14 @@ export default function App() {
                       </div>
                     </div>
 
-                    {/* Two-column VS Code Layout */}
-                    <div className="flex flex-col sm:flex-row gap-4 items-start">
+                    {/* Two-column Layout */}
+                    <div className="flex flex-col sm:flex-row gap-5 items-start">
                       <nav
                         aria-label="Settings categories"
-                        className="w-full sm:w-[144px] shrink-0 flex sm:flex-col gap-0.5 overflow-x-auto sm:overflow-visible border-b sm:border-b-0 border-white/[0.08] pb-1.5 sm:pb-0"
+                        className="w-full sm:w-[164px] shrink-0 flex sm:flex-col gap-0.5 overflow-x-auto sm:overflow-visible border-b sm:border-b-0 border-[var(--border-subtle)] pb-2 sm:pb-0"
                       >
                         {categories.map((cat) => {
+                          const Icon = cat.icon;
                           const active = !isSearching && settingsCategory === cat.id;
                           return (
                             <button
@@ -4927,517 +5916,1030 @@ export default function App() {
                                 setSettingsSearch('');
                                 setSettingsCategory(cat.id);
                               }}
-                              className={`relative text-left px-2.5 py-1.5 text-xs rounded-sm whitespace-nowrap transition-colors cursor-pointer ${
+                              className={`relative flex items-center gap-2 text-left px-2.5 py-2 text-xs rounded-md whitespace-nowrap transition-colors cursor-pointer ${
                                 active
-                                  ? 'text-[#F0F2F4] bg-[#1D2023] font-medium'
-                                  : 'text-[#9CA3AC] hover:text-[#F0F2F4] hover:bg-[#1D2023]/50'
+                                  ? 'text-[var(--text-primary)] bg-[var(--bg-surface)] font-medium'
+                                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface)]/60'
                               }`}
                             >
                               {active && (
-                                <span className="hidden sm:block absolute left-0 top-1 bottom-1 w-[2px] bg-[#5B9BF0]" />
+                                <span className="hidden sm:block absolute left-0 top-1.5 bottom-1.5 w-[2.5px] rounded-full bg-[var(--accent)]" />
                               )}
-                              {cat.label}
+                              <Icon
+                                className={`w-3.5 h-3.5 shrink-0 ${
+                                  active ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'
+                                }`}
+                              />
+                              <span>{cat.label}</span>
                             </button>
                           );
                         })}
                       </nav>
 
-                      <div className="flex-1 min-w-0 w-full divide-y divide-white/[0.06] border-t sm:border-t-0 border-white/[0.06]">
+                      <div className="flex-1 min-w-0 w-full space-y-5">
                         {!anyVisible && (
-                          <div className="py-10 text-center text-xs text-[#6E7681]">
+                          <div className="py-12 text-center text-xs text-[var(--text-muted)] rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
                             No settings match &ldquo;{settingsSearch}&rdquo;.
                           </div>
                         )}
 
-                        {/* Display: Grid Density */}
-                        {showDisplayGrid && (
-                          <div className="py-2.5 flex flex-wrap items-center justify-between gap-3">
-                            <div className="min-w-0 flex-1 space-y-0.5">
-                              <div className="text-[13px] font-medium text-[#F0F2F4]">
-                                <span className="text-[#6E7681] font-normal">Display: </span>
-                                Poster Grid Size
-                              </div>
-                              <p className="text-[11px] text-[#9CA3AC] leading-4">
-                                Card density in Library, Favorites, and Backlog.
-                              </p>
-                            </div>
-                            <div className="inline-flex items-center bg-[#121416] border border-white/[0.1] rounded p-0.5 shrink-0">
-                              {LIBRARY_SIZE_ORDER.map((sz) => (
-                                <button
-                                  key={sz}
-                                  type="button"
-                                  onClick={() => setLibrarySize(sz)}
-                                  className={`px-2.5 py-1 rounded-sm text-[11px] font-medium transition-colors cursor-pointer ${
-                                    librarySize === sz
-                                      ? 'bg-[#2C3036] text-[#F0F2F4]'
-                                      : 'text-[#9CA3AC] hover:text-[#F0F2F4]'
-                                  }`}
-                                >
-                                  {LIBRARY_SIZE_LABELS[sz]}
-                                </button>
-                              ))}
-                            </div>
-                          </div>
-                        )}
-
-                        {/* Display: Storage Info */}
-                        {showDisplayStorage && (
-                          <div className="py-2.5 flex flex-wrap items-center justify-between gap-3">
-                            <div className="min-w-0 flex-1 space-y-0.5">
-                              <div className="text-[13px] font-medium text-[#F0F2F4] flex items-center gap-1.5">
-                                <HardDrive className="w-3.5 h-3.5 text-[#9CA3AC]" />
-                                <span>
-                                  <span className="text-[#6E7681] font-normal">Display: </span>
-                                  Local Archive Storage
-                                </span>
-                              </div>
-                              <p className="text-[11px] text-[#9CA3AC] leading-4">
-                                Stored offline in IndexedDB — no accounts or cloud lock-in.
-                              </p>
-                            </div>
-                            <div className="text-[11px] font-num text-[#D1D5DB] text-right shrink-0 space-y-0.5">
-                              <div>{storageMb != null ? `${storageMb} MB used` : 'Local'}</div>
-                              <div className="text-[10px] text-[#6E7681]">
-                                {lastExportedAt ? `Backup ${timeAgo(lastExportedAt)}` : 'No backup yet'}
-                              </div>
-                            </div>
-                          </div>
-                        )}
-
-                        {/* Backup: Export */}
-                        {showBackupExport && (
-                          <div className="py-2.5 flex flex-wrap items-center justify-between gap-3">
-                            <div className="min-w-0 flex-1 space-y-0.5">
-                              <div className="text-[13px] font-medium text-[#F0F2F4]">
-                                <span className="text-[#6E7681] font-normal">Backup: </span>
-                                Export Archive
-                              </div>
-                              <p className="text-[11px] text-[#9CA3AC] leading-4">
-                                Save portable JSON (v5, includes plugin settings) or CSV spreadsheet.
-                              </p>
-                            </div>
-                            <div className="flex items-center gap-1.5 shrink-0">
-                              <button
-                                type="button"
-                                onClick={() => void handleExportJson()}
-                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-[11px] font-semibold btn-primary cursor-pointer"
-                              >
-                                <Download className="w-3 h-3" />
-                                JSON
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => void handleExportCsv()}
-                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-[11px] font-medium bg-[#1D2023] hover:bg-[#2C3036] text-[#F0F2F4] border border-white/[0.1] cursor-pointer"
-                              >
-                                <FileSpreadsheet className="w-3 h-3 text-[#9CA3AC]" />
-                                CSV
-                              </button>
-                            </div>
-                          </div>
-                        )}
-
-                        {/* Backup: Import */}
-                        {showBackupImport && (
-                          <div className="py-2.5 flex flex-wrap items-center justify-between gap-3">
-                            <div className="min-w-0 flex-1 space-y-0.5">
-                              <div className="text-[13px] font-medium text-[#F0F2F4]">
-                                <span className="text-[#6E7681] font-normal">Backup: </span>
-                                Import &amp; Restore
-                              </div>
-                              <p className="text-[11px] text-[#9CA3AC] leading-4">
-                                Restore JSON backups (v2–v5) with merge/replace, or bulk-import titles.
-                              </p>
-                            </div>
-                            <div className="flex items-center gap-1.5 shrink-0">
-                              <input
-                                ref={importInputRef}
-                                type="file"
-                                accept=".json,application/json"
-                                onChange={(e) => void handleImportFile(e)}
-                                className="hidden"
-                              />
-                              <button
-                                type="button"
-                                onClick={() => importInputRef.current?.click()}
-                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-[11px] font-medium bg-[#1D2023] hover:bg-[#2C3036] text-[#F0F2F4] border border-white/[0.1] cursor-pointer"
-                              >
-                                <Upload className="w-3 h-3 text-[#9CA3AC]" />
-                                Import JSON
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setBulkImportOpen(true)}
-                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-[11px] font-medium bg-[#1D2023] hover:bg-[#2C3036] text-[#F0F2F4] border border-white/[0.1] cursor-pointer"
-                              >
-                                <ListPlus className="w-3 h-3 text-[#9CA3AC]" />
-                                Bulk CSV
-                              </button>
-                            </div>
-                          </div>
-                        )}
-
-                        {/* Maintenance: Audit */}
-                        {showMaintAudit && (
-                          <div className="py-2.5 space-y-2">
-                            <div className="space-y-0.5">
-                              <div className="text-[13px] font-medium text-[#F0F2F4]">
-                                <span className="text-[#6E7681] font-normal">Maintenance: </span>
-                                Catalog Audit
-                              </div>
-                              <p className="text-[11px] text-[#9CA3AC] leading-4">
-                                Click any counter to open those titles in Library.
-                              </p>
-                            </div>
-                            <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
-                              {(
-                                [
-                                  { label: 'No Cover', count: archiveAudit.missingCover, filter: 'missing-cover' },
-                                  { label: 'No Year', count: archiveAudit.missingYear, filter: 'missing-year' },
-                                  { label: 'No Dev', count: archiveAudit.missingDev, filter: 'missing-dev' },
-                                  { label: 'No Price', count: archiveAudit.missingPrice, filter: 'missing-price' },
-                                  { label: 'Unverified', count: archiveAudit.unverified, filter: 'unverified' },
-                                ] as const
-                              ).map((item) => (
-                                <button
-                                  key={item.filter}
-                                  type="button"
-                                  onClick={() => {
-                                    setStatusFilter('all');
-                                    setPlatformFilter('all');
-                                    setFormatFilter('all');
-                                    setTagFilter('all');
-                                    setSearchQuery('');
-                                    setArchiveCheckFilter(item.filter);
-                                    setShowFilters(true);
-                                    navigate('library');
-                                  }}
-                                  className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-[#1D2023] hover:bg-[#24282C] border border-white/[0.06] text-[11px] cursor-pointer transition-colors"
-                                >
-                                  <span className="text-[#9CA3AC] truncate">{item.label}</span>
-                                  <span
-                                    className={`font-num font-semibold ${
-                                      item.count > 0 ? 'text-[#F0F2F4]' : 'text-[#6E7681]'
-                                    }`}
-                                  >
-                                    {formatNumber(item.count)}
-                                  </span>
-                                </button>
-                              ))}
-                            </div>
-                          </div>
-                        )}
-
-                        {/* Maintenance: Duplicates */}
-                        {showMaintDupes && (
-                          <div className="py-2.5 space-y-2">
-                            <div className="flex items-center justify-between gap-2">
-                              <div className="text-[13px] font-medium text-[#F0F2F4]">
-                                <span className="text-[#6E7681] font-normal">Maintenance: </span>
-                                Duplicate Titles
-                              </div>
-                              <span
-                                className={`text-[11px] font-num ${
-                                  archiveAudit.duplicates.length > 0
-                                    ? 'text-[#E3B864]'
-                                    : 'text-[#6E7681]'
-                                }`}
-                              >
-                                {archiveAudit.duplicates.length === 0
-                                  ? 'None'
-                                  : `${archiveAudit.duplicates.length} found`}
-                              </span>
-                            </div>
-                            {archiveAudit.duplicates.length > 0 && (
-                              <div className="space-y-1">
-                                {archiveAudit.duplicates.map((group) => (
-                                  <div
-                                    key={group[0].id}
-                                    className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-[#1D2023] border border-white/[0.06] text-xs"
-                                  >
-                                    <span className="text-[#F0F2F4]">
-                                      {group[0].title}{' '}
-                                      <span className="text-[#6E7681] font-num">({group.length})</span>
-                                    </span>
-                                    <div className="flex flex-wrap items-center gap-1">
-                                      {group.map((g, idx) => (
-                                        <button
-                                          key={g.id}
-                                          type="button"
-                                          onClick={() => navigate('game', { gameId: g.id })}
-                                          className="px-2 py-0.5 rounded bg-[#24282C] hover:bg-[#2C3036] text-[10px] text-[#D1D5DB] cursor-pointer"
-                                        >
-                                          #{idx + 1}
-                                          {g.platforms[0] ? ` · ${g.platforms[0]}` : ''}
-                                        </button>
-                                      ))}
+                        {/* DISPLAY */}
+                        {(showDisplayMode || showDisplayGrid || showDisplayCards || showDisplayStorage) && (
+                          <div className="divide-y divide-[var(--border-subtle)] rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4">
+                            {showDisplayMode && (
+                              <div className="py-4 space-y-4">
+                                <div className="flex flex-wrap items-center justify-between gap-3">
+                                  <div className="min-w-0 flex-1 space-y-0.5">
+                                    <div className="text-[13px] font-medium text-[var(--text-primary)]">
+                                      Color Mode
                                     </div>
+                                    <p className="text-[11px] text-[var(--text-secondary)] leading-4">
+                                      Switch the entire app between Dark and Light appearance.
+                                    </p>
                                   </div>
-                                ))}
+                                  <div className="inline-flex items-center bg-[var(--bg-elevated)] border border-[var(--border-subtle)] rounded-md p-0.5 shrink-0">
+                                    {(
+                                      [
+                                        { id: 'dark', label: 'Dark', icon: Moon },
+                                        { id: 'light', label: 'Light', icon: Sun },
+                                      ] as Array<{ id: ColorMode; label: string; icon: typeof Moon }>
+                                    ).map((m) => {
+                                      const Icon = m.icon;
+                                      const active = displayPrefs.colorMode === m.id;
+                                      return (
+                                        <button
+                                          key={m.id}
+                                          type="button"
+                                          onClick={() =>
+                                            setDisplayPrefs((p) => ({ ...p, colorMode: m.id }))
+                                          }
+                                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded text-[11px] font-medium transition-colors cursor-pointer ${
+                                            active
+                                              ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
+                                              : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                                          }`}
+                                        >
+                                          <Icon className="w-3.5 h-3.5" />
+                                          {m.label}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+
+                                <div className="space-y-2">
+                                  <div className="flex items-baseline justify-between gap-2">
+                                    <div>
+                                      <div className="text-[13px] font-medium text-[var(--text-primary)]">
+                                        Theme
+                                      </div>
+                                      <p className="text-[11px] text-[var(--text-secondary)] leading-4">
+                                        Each theme includes tailored Dark and Light color palettes.
+                                      </p>
+                                    </div>
+                                    <span className="text-[10px] text-[var(--text-muted)] capitalize">
+                                      {displayPrefs.colorMode} base
+                                    </span>
+                                  </div>
+                                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                                    {(Object.keys(THEME_PRESETS) as ThemeId[]).map((id) => {
+                                      const theme = THEME_PRESETS[id];
+                                      const preview = theme[displayPrefs.colorMode];
+                                      const active = displayPrefs.theme === id;
+                                      return (
+                                        <button
+                                          key={id}
+                                          type="button"
+                                          onClick={() =>
+                                            setDisplayPrefs((p) => ({ ...p, theme: id }))
+                                          }
+                                          className={`group rounded-lg border p-2 text-left transition-all cursor-pointer ${
+                                            active
+                                              ? 'border-[var(--accent)] ring-1 ring-[var(--accent)]/40'
+                                              : 'border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
+                                          }`}
+                                          style={{ backgroundColor: preview.base }}
+                                        >
+                                          <div
+                                            className="h-9 rounded-md overflow-hidden flex border mb-2"
+                                            style={{ borderColor: preview.borderSubtle }}
+                                          >
+                                            <div
+                                              className="w-1/4 h-full"
+                                              style={{ backgroundColor: preview.sidebar }}
+                                            />
+                                            <div className="flex-1 p-1.5 flex flex-col justify-between">
+                                              <div
+                                                className="h-1.5 w-3/4 rounded-full"
+                                                style={{ backgroundColor: preview.textPrimary, opacity: 0.7 }}
+                                              />
+                                              <div className="flex items-center gap-1">
+                                                <div
+                                                  className="h-2.5 flex-1 rounded-sm"
+                                                  style={{ backgroundColor: preview.surface }}
+                                                />
+                                                <div
+                                                  className="h-2.5 w-4 rounded-sm"
+                                                  style={{ backgroundColor: preview.accent }}
+                                                />
+                                              </div>
+                                            </div>
+                                          </div>
+                                          <div className="flex items-center justify-between gap-1">
+                                            <span
+                                              className="text-[11px] font-medium truncate"
+                                              style={{ color: preview.textPrimary }}
+                                            >
+                                              {theme.label}
+                                            </span>
+                                            {active && (
+                                              <Check
+                                                className="w-3 h-3 shrink-0"
+                                                style={{ color: preview.accent }}
+                                              />
+                                            )}
+                                          </div>
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+                              </div>
+                            )}
+
+                            {showDisplayGrid && (
+                              <div className="py-3.5 flex flex-wrap items-center justify-between gap-3">
+                                <div className="min-w-0 flex-1 space-y-0.5">
+                                  <div className="text-[13px] font-medium text-[var(--text-primary)]">
+                                    Poster Grid Size
+                                  </div>
+                                  <p className="text-[11px] text-[var(--text-secondary)] leading-4">
+                                    Card density in Library, Favorites, and Backlog.
+                                  </p>
+                                </div>
+                                <div className="inline-flex items-center bg-[var(--bg-elevated)] border border-[var(--border-subtle)] rounded-md p-0.5 shrink-0">
+                                  {LIBRARY_SIZE_ORDER.map((sz) => (
+                                    <button
+                                      key={sz}
+                                      type="button"
+                                      onClick={() => setLibrarySize(sz)}
+                                      className={`px-2.5 py-1 rounded text-[11px] font-medium transition-colors cursor-pointer ${
+                                        librarySize === sz
+                                          ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
+                                          : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                                      }`}
+                                    >
+                                      {LIBRARY_SIZE_LABELS[sz]}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+
+                            {showDisplayCards && (
+                              <div className="py-3.5 space-y-3.5">
+                                <div className="flex flex-wrap items-center justify-between gap-3">
+                                  <div className="min-w-0 flex-1 space-y-0.5">
+                                    <div className="text-[13px] font-medium text-[var(--text-primary)]">
+                                      Poster Corner Style
+                                    </div>
+                                    <p className="text-[11px] text-[var(--text-secondary)] leading-4">
+                                      Shape of cover art cards throughout shelves and grids.
+                                    </p>
+                                  </div>
+                                  <div className="inline-flex items-center bg-[var(--bg-elevated)] border border-[var(--border-subtle)] rounded-md p-0.5 shrink-0">
+                                    {(Object.keys(CORNER_PRESETS) as CornerStyle[]).map((id) => (
+                                      <button
+                                        key={id}
+                                        type="button"
+                                        onClick={() =>
+                                          setDisplayPrefs((p) => ({ ...p, cornerStyle: id }))
+                                        }
+                                        className={`px-2.5 py-1 rounded text-[11px] font-medium transition-colors cursor-pointer ${
+                                          displayPrefs.cornerStyle === id
+                                            ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
+                                            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                                        }`}
+                                      >
+                                        {CORNER_PRESETS[id].label}
+                                      </button>
+                                    ))}
+                                  </div>
+                                </div>
+
+                                {(
+                                  [
+                                    {
+                                      key: 'showCardMeta',
+                                      title: 'Show Card Status Line',
+                                      desc: 'Display status label under each game poster title.',
+                                    },
+                                    {
+                                      key: 'showCardScore',
+                                      title: 'Show Card Score / Year',
+                                      desc: 'Display personal rating or release year on the poster footer.',
+                                    },
+                                    {
+                                      key: 'reducedMotion',
+                                      title: 'Reduced Motion',
+                                      desc: 'Minimize hover zoom, lift, and transition animations.',
+                                    },
+                                  ] as const
+                                ).map((opt) => {
+                                  const checked = displayPrefs[opt.key];
+                                  return (
+                                    <div
+                                      key={opt.key}
+                                      className="flex items-center justify-between gap-4"
+                                    >
+                                      <div className="min-w-0 flex-1 space-y-0.5">
+                                        <div className="text-[13px] font-medium text-[var(--text-primary)]">
+                                          {opt.title}
+                                        </div>
+                                        <p className="text-[11px] text-[var(--text-secondary)] leading-4">
+                                          {opt.desc}
+                                        </p>
+                                      </div>
+                                      <button
+                                        type="button"
+                                        role="switch"
+                                        aria-checked={checked}
+                                        aria-label={opt.title}
+                                        onClick={() =>
+                                          setDisplayPrefs((p) => ({ ...p, [opt.key]: !p[opt.key] }))
+                                        }
+                                        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
+                                          checked
+                                            ? 'border-transparent bg-[var(--accent)]'
+                                            : 'bg-[var(--bg-elevated)] border-[var(--border-strong)]'
+                                        }`}
+                                      >
+                                        <span
+                                          className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow-sm transition-transform ${
+                                            checked ? 'translate-x-[18px]' : 'translate-x-[2px]'
+                                          }`}
+                                        />
+                                      </button>
+                                    </div>
+                                  );
+                                })}
+
+                                <div className="flex justify-end pt-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setDisplayPrefs(DEFAULT_DISPLAY_PREFS);
+                                      showToast('Display appearance reset to default.');
+                                    }}
+                                    className="text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                                  >
+                                    Reset Appearance
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+
+                            {showDisplayStorage && (
+                              <div className="py-3.5 flex flex-wrap items-center justify-between gap-3">
+                                <div className="min-w-0 flex-1 space-y-0.5">
+                                  <div className="text-[13px] font-medium text-[var(--text-primary)] flex items-center gap-1.5">
+                                    <HardDrive className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                                    <span>Local Archive Storage</span>
+                                  </div>
+                                  <p className="text-[11px] text-[var(--text-secondary)] leading-4">
+                                    Stored offline in IndexedDB — no accounts or cloud lock-in.
+                                  </p>
+                                </div>
+                                <div className="text-[11px] font-num text-[var(--text-primary)] text-right shrink-0 space-y-0.5">
+                                  <div>{storageMb != null ? `${storageMb} MB used` : 'Local'}</div>
+                                  <div className="text-[10px] text-[var(--text-muted)]">
+                                    {lastExportedAt
+                                      ? `Backup ${timeAgo(lastExportedAt)}`
+                                      : 'No backup yet'}
+                                  </div>
+                                </div>
                               </div>
                             )}
                           </div>
                         )}
 
-                        {/* Plugins toggles */}
-                        {visiblePlugins.map((plugin) => {
-                          const enabled = plugins[plugin.id];
-                          return (
-                            <div
-                              key={plugin.id}
-                              className="py-2.5 flex items-center justify-between gap-4"
-                            >
-                              <div className="min-w-0 flex-1 space-y-0.5">
-                                <div className="flex flex-wrap items-center gap-1.5">
-                                  <Puzzle className="w-3.5 h-3.5 text-[#9CA3AC] shrink-0" />
-                                  <span className="text-[13px] font-medium text-[#F0F2F4]">
-                                    <span className="text-[#6E7681] font-normal">Plugins: </span>
-                                    {plugin.name}
-                                  </span>
-                                  <span className="text-[10px] text-[#6E7681]">{plugin.detail}</span>
+                        {/* DATA (renamed from Backup; includes Sample Data & Clear Archive) */}
+                        {(showDataExport || showDataImport || showDataSample || showDataClear) && (
+                          <div className="divide-y divide-[var(--border-subtle)] rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4">
+                            {showDataExport && (
+                              <div className="py-3.5 flex flex-wrap items-center justify-between gap-3">
+                                <div className="min-w-0 flex-1 space-y-0.5">
+                                  <div className="text-[13px] font-medium text-[var(--text-primary)]">
+                                    Export Archive
+                                  </div>
+                                  <p className="text-[11px] text-[var(--text-secondary)] leading-4">
+                                    Save portable JSON (v5, includes plugin settings) or CSV spreadsheet.
+                                  </p>
                                 </div>
-                                <p className="text-[11px] text-[#9CA3AC] leading-4">
-                                  {plugin.description}
-                                </p>
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleExportJson()}
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[11px] font-semibold btn-primary cursor-pointer"
+                                  >
+                                    <Download className="w-3.5 h-3.5" />
+                                    JSON
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleExportCsv()}
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[11px] font-medium bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] border border-[var(--border-subtle)] cursor-pointer"
+                                  >
+                                    <FileSpreadsheet className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+                                    CSV
+                                  </button>
+                                </div>
                               </div>
-                              <button
-                                type="button"
-                                role="switch"
-                                aria-checked={enabled}
-                                aria-label={plugin.name}
-                                onClick={() => handleTogglePlugin(plugin.id)}
-                                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
-                                  enabled
-                                    ? 'bg-[#5B9BF0] border-[#5B9BF0]'
-                                    : 'bg-[#121416] border-white/[0.16]'
-                                }`}
-                              >
-                                <span
-                                  className={`inline-block h-3.5 w-3.5 rounded-full bg-[#F0F2F4] transition-transform ${
-                                    enabled ? 'translate-x-[18px]' : 'translate-x-[2px]'
-                                  }`}
-                                />
-                              </button>
-                            </div>
-                          );
-                        })}
+                            )}
 
-                        {showMetaAuto && (
-                          <div className="py-2.5 flex items-center justify-between gap-4 opacity-65">
-                            <div className="min-w-0 flex-1 space-y-0.5">
-                              <div className="text-[13px] font-medium text-[#D1D5DB] flex items-center gap-1.5">
-                                <RefreshCw className="w-3.5 h-3.5 text-[#6E7681] shrink-0" />
-                                <span>
-                                  <span className="text-[#6E7681] font-normal">Plugins: </span>
-                                  Metadata Automation
-                                </span>
+                            {showDataImport && (
+                              <div className="py-3.5 flex flex-wrap items-center justify-between gap-3">
+                                <div className="min-w-0 flex-1 space-y-0.5">
+                                  <div className="text-[13px] font-medium text-[var(--text-primary)]">
+                                    Import &amp; Restore
+                                  </div>
+                                  <p className="text-[11px] text-[var(--text-secondary)] leading-4">
+                                    Restore JSON backups (v2–v5) with merge/replace, or bulk-import titles.
+                                  </p>
+                                </div>
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => importInputRef.current?.click()}
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[11px] font-medium bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] border border-[var(--border-subtle)] cursor-pointer"
+                                  >
+                                    <Upload className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+                                    Import JSON
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setBulkImportOpen(true)}
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[11px] font-medium bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] border border-[var(--border-subtle)] cursor-pointer"
+                                  >
+                                    <ListPlus className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+                                    Bulk CSV
+                                  </button>
+                                </div>
                               </div>
-                              <p className="text-[11px] text-[#6E7681] leading-4">
-                                Background sync stays disabled for 100% manual offline control.
-                              </p>
-                            </div>
-                            <span className="text-[10px] text-[#6E7681] shrink-0">Disabled</span>
+                            )}
+
+                            {showDataSample && (
+                              <div className="py-3.5 flex flex-wrap items-center justify-between gap-3">
+                                <div className="min-w-0 flex-1 space-y-0.5">
+                                  <div className="text-[13px] font-medium text-[var(--text-primary)]">
+                                    Sample Data
+                                  </div>
+                                  <p className="text-[11px] text-[var(--text-secondary)] leading-4">
+                                    Replace current archive with 10 sample games, 2 franchises, and 2 lists.
+                                  </p>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setConfirmState({
+                                      title: 'Load Sample Archive',
+                                      description:
+                                        'This will replace your current archive with sample entries. Continue?',
+                                      confirmLabel: 'Load Sample',
+                                      onConfirm: async () => {
+                                        await handleLoadSample();
+                                        setConfirmState(null);
+                                      },
+                                    })
+                                  }
+                                  className="px-3 py-1.5 rounded-md text-[11px] font-medium bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] border border-[var(--border-subtle)] shrink-0 cursor-pointer"
+                                >
+                                  Load Sample
+                                </button>
+                              </div>
+                            )}
+
+                            {showDataClear && (
+                              <div className="py-3.5 flex flex-wrap items-center justify-between gap-3">
+                                <div className="min-w-0 flex-1 space-y-0.5">
+                                  <div className="text-[13px] font-medium text-[#E06C75]">
+                                    Clear Archive
+                                  </div>
+                                  <p className="text-[11px] text-[var(--text-secondary)] leading-4">
+                                    Permanently delete all local games, sessions, franchises, and lists.
+                                  </p>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={requestClearAll}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[11px] font-medium bg-[#D96B6B]/15 hover:bg-[#D96B6B]/25 text-[#E06C75] shrink-0 cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                  Clear Archive
+                                </button>
+                              </div>
+                            )}
                           </div>
                         )}
 
-                        {showFreeApis && (
-                          <div className="py-2.5 space-y-2.5">
-                            <div className="flex items-center justify-between gap-3">
+                        {/* CLOUD SYNC — unified Settings row layout */}
+                        {showCloudSync && (
+                          <div className="divide-y divide-[var(--border-subtle)] rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4">
+                            {/* Header row */}
+                            <div className="py-3.5 flex flex-wrap items-center justify-between gap-3">
                               <div className="min-w-0 flex-1 space-y-0.5">
-                                <div className="text-[13px] font-medium text-[#F0F2F4] flex items-center gap-1.5">
-                                  <Globe className="w-3.5 h-3.5 text-[#9CA3AC] shrink-0" />
-                                  <span>
-                                    <span className="text-[#6E7681] font-normal">Plugins: </span>
-                                    Free Game APIs
-                                  </span>
+                                <div className="text-[13px] font-medium text-[var(--text-primary)]">
+                                  Cloud Sync
                                 </div>
-                                <p className="text-[11px] text-[#9CA3AC] leading-4">
-                                  <span className="font-num">{FREE_GAME_APIS.length}</span> sources (
-                                  <span className="font-num">
-                                    {FREE_GAME_APIS.filter((a) => a.authType === 'no-key').length}
-                                  </span>{' '}
-                                  no-key,{' '}
-                                  <span className="font-num">
-                                    {FREE_GAME_APIS.filter((a) => a.authType === 'free-key').length}
-                                  </span>{' '}
-                                  free-key). Manual lookup only.
+                                <p className="text-[11px] text-[var(--text-secondary)] leading-4">
+                                  Save backups inside your own Drive, OneDrive, Dropbox, or custom folder — no shared account or forced login.
                                 </p>
                               </div>
-                              <button
-                                type="button"
-                                onClick={() => setFreeApisExpanded((prev) => !prev)}
-                                className="px-2.5 py-1 rounded text-[11px] font-medium bg-[#1D2023] hover:bg-[#2C3036] text-[#F0F2F4] border border-white/[0.1] shrink-0 cursor-pointer"
+                              <span
+                                className={`inline-flex items-center gap-1.5 text-[11px] font-num shrink-0 ${
+                                  cloudSyncPrefs.lastSyncedAt
+                                    ? 'text-[#34C77B]'
+                                    : 'text-[var(--text-muted)]'
+                                }`}
                               >
-                                {freeApisExpanded ? 'Hide' : 'Browse'}
-                              </button>
+                                <span
+                                  className={`w-1.5 h-1.5 rounded-full ${
+                                    cloudSyncPrefs.lastSyncedAt ? 'bg-[#34C77B]' : 'bg-[var(--text-muted)]'
+                                  }`}
+                                />
+                                {cloudSyncPrefs.lastSyncedAt
+                                  ? `Synced ${timeAgo(cloudSyncPrefs.lastSyncedAt)}`
+                                  : 'Not synced yet'}
+                              </span>
                             </div>
 
-                            {freeApisExpanded && (
-                              <div className="space-y-2">
-                                <div className="flex items-center gap-0.5 bg-[#121416] border border-white/[0.08] rounded p-0.5 w-fit">
+                            {/* Provider Selection Rows */}
+                            {CLOUD_PROVIDER_CARDS.map((p) => {
+                              const selected = cloudSyncPrefs.provider === p.id;
+                              return (
+                                <button
+                                  key={p.id}
+                                  type="button"
+                                  onClick={() => handleUpdateCloudSyncPrefs({ provider: p.id })}
+                                  className="w-full py-3 flex items-center justify-between gap-3 text-left transition-colors hover:opacity-95 cursor-pointer"
+                                >
+                                  <div className="flex items-center gap-3 min-w-0 flex-1">
+                                    <span
+                                      className="w-7 h-7 rounded-md flex items-center justify-center shrink-0"
+                                      style={{ backgroundColor: `${p.dotColor}18` }}
+                                    >
+                                      {p.id === 'custom' ? (
+                                        <FolderOpen className="w-3.5 h-3.5" style={{ color: p.dotColor }} />
+                                      ) : (
+                                        <Cloud className="w-3.5 h-3.5" style={{ color: p.dotColor }} />
+                                      )}
+                                    </span>
+                                    <div className="min-w-0">
+                                      <div className="text-[13px] font-medium text-[var(--text-primary)] truncate">
+                                        {p.name}
+                                      </div>
+                                      <p className="text-[11px] text-[var(--text-secondary)] truncate">
+                                        {p.tagline}
+                                      </p>
+                                    </div>
+                                  </div>
+                                  <span
+                                    className={`inline-flex items-center justify-center w-4 h-4 rounded-full border shrink-0 transition-colors ${
+                                      selected
+                                        ? 'border-[var(--accent)] bg-[var(--accent)] text-white'
+                                        : 'border-[var(--border-strong)] bg-transparent'
+                                    }`}
+                                  >
+                                    {selected && <Check className="w-2.5 h-2.5" />}
+                                  </span>
+                                </button>
+                              );
+                            })}
+
+                            {/* Backup File & Sync Actions */}
+                            <div className="py-3.5 space-y-2.5">
+                              <div className="flex flex-wrap items-center justify-between gap-3">
+                                <div className="min-w-0 flex-1 space-y-0.5">
+                                  <div className="text-[13px] font-medium text-[var(--text-primary)]">
+                                    Sync File &amp; Actions
+                                  </div>
+                                  <p className="text-[11px] text-[var(--text-secondary)] leading-4">
+                                    {supportsSyncFilePicker()
+                                      ? 'Pick a file inside your local cloud folder to write directly.'
+                                      : 'Downloads a JSON backup you can place in your cloud folder.'}
+                                  </p>
+                                </div>
+                                {cloudSyncPrefs.provider !== 'none' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleUpdateCloudSyncPrefs({ provider: 'none' })}
+                                    className="text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer shrink-0"
+                                  >
+                                    Use Local Only
+                                  </button>
+                                )}
+                              </div>
+                              <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                                <input
+                                  type="text"
+                                  value={cloudSyncPrefs.fileName}
+                                  onChange={(e) =>
+                                    handleUpdateCloudSyncPrefs({ fileName: e.target.value })
+                                  }
+                                  placeholder="game-archive-backup.json"
+                                  className="flex-1 min-w-0 bg-[var(--bg-elevated)] border border-[var(--border-subtle)] rounded-md px-2.5 py-1.5 text-xs font-num text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
+                                />
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <button
+                                    type="button"
+                                    disabled={syncingCloud}
+                                    onClick={() => void handleSyncToCloudFolder()}
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[11px] font-semibold btn-primary cursor-pointer disabled:opacity-60"
+                                  >
+                                    <Cloud className="w-3.5 h-3.5" />
+                                    {syncingCloud
+                                      ? 'Saving...'
+                                      : `Save to ${
+                                          cloudSyncPrefs.provider === 'none'
+                                            ? 'Folder'
+                                            : CLOUD_PROVIDER_LABELS[cloudSyncPrefs.provider]
+                                        }`}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => importInputRef.current?.click()}
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[11px] font-medium bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] border border-[var(--border-subtle)] cursor-pointer"
+                                  >
+                                    <Upload className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+                                    Restore
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+
+                            {/* Self-hosted note */}
+                            <div className="py-3 text-[11px] text-[var(--text-muted)] leading-4">
+                              Every user controls their own cloud account. For optional in-app sign-in on self-hosted or desktop builds, set{' '}
+                              <span className="font-num text-[var(--text-secondary)]">GOOGLE_DRIVE_CLIENT_ID</span> or{' '}
+                              <span className="font-num text-[var(--text-secondary)]">ONEDRIVE_CLIENT_ID</span> in your server{' '}
+                              <span className="font-num text-[var(--text-secondary)]">.env</span>.
+                            </div>
+                          </div>
+                        )}
+
+                        {/* MAINTENANCE */}
+                        {(showMaintAudit || showMaintDupes) && (
+                          <div className="divide-y divide-[var(--border-subtle)] rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4">
+                            {showMaintAudit && (
+                              <div className="py-3.5 space-y-2.5">
+                                <div className="space-y-0.5">
+                                  <div className="text-[13px] font-medium text-[var(--text-primary)]">
+                                    Catalog Audit
+                                  </div>
+                                  <p className="text-[11px] text-[var(--text-secondary)] leading-4">
+                                    Click any counter to open those titles in Library.
+                                  </p>
+                                </div>
+                                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
                                   {(
                                     [
-                                      { id: 'all', label: `All (${FREE_GAME_APIS.length})` },
-                                      {
-                                        id: 'no-key',
-                                        label: `No Key (${FREE_GAME_APIS.filter((a) => a.authType === 'no-key').length})`,
-                                      },
-                                      {
-                                        id: 'free-key',
-                                        label: `Free Key (${FREE_GAME_APIS.filter((a) => a.authType === 'free-key').length})`,
-                                      },
+                                      { label: 'No Cover', count: archiveAudit.missingCover, filter: 'missing-cover' },
+                                      { label: 'No Year', count: archiveAudit.missingYear, filter: 'missing-year' },
+                                      { label: 'No Dev', count: archiveAudit.missingDev, filter: 'missing-dev' },
+                                      { label: 'No Price', count: archiveAudit.missingPrice, filter: 'missing-price' },
+                                      { label: 'Unverified', count: archiveAudit.unverified, filter: 'unverified' },
+                                    ] as const
+                                  ).map((item) => (
+                                    <button
+                                      key={item.filter}
+                                      type="button"
+                                      onClick={() => {
+                                        setStatusFilter('all');
+                                        setPlatformFilter('all');
+                                        setFormatFilter('all');
+                                        setTagFilter('all');
+                                        setSearchQuery('');
+                                        setArchiveCheckFilter(item.filter);
+                                        setShowFilters(true);
+                                        navigate('library');
+                                      }}
+                                      className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-md bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[11px] cursor-pointer transition-colors"
+                                    >
+                                      <span className="text-[var(--text-secondary)] truncate">
+                                        {item.label}
+                                      </span>
+                                      <span
+                                        className={`font-num font-semibold ${
+                                          item.count > 0
+                                            ? 'text-[var(--text-primary)]'
+                                            : 'text-[var(--text-muted)]'
+                                        }`}
+                                      >
+                                        {formatNumber(item.count)}
+                                      </span>
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+
+                            {showMaintDupes && (
+                              <div className="py-3.5 space-y-2.5">
+                                <div className="flex items-center justify-between gap-2">
+                                  <div className="text-[13px] font-medium text-[var(--text-primary)]">
+                                    Duplicate Titles
+                                  </div>
+                                  <span
+                                    className={`text-[11px] font-num ${
+                                      archiveAudit.duplicates.length > 0
+                                        ? 'text-[#D99B26]'
+                                        : 'text-[var(--text-muted)]'
+                                    }`}
+                                  >
+                                    {archiveAudit.duplicates.length === 0
+                                      ? 'None'
+                                      : `${archiveAudit.duplicates.length} found`}
+                                  </span>
+                                </div>
+                                {archiveAudit.duplicates.length > 0 && (
+                                  <div className="space-y-1.5">
+                                    {archiveAudit.duplicates.map((group) => (
+                                      <div
+                                        key={group[0].id}
+                                        className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-md bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs"
+                                      >
+                                        <span className="text-[var(--text-primary)]">
+                                          {group[0].title}{' '}
+                                          <span className="text-[var(--text-muted)] font-num">
+                                            ({group.length})
+                                          </span>
+                                        </span>
+                                        <div className="flex flex-wrap items-center gap-1">
+                                          {group.map((g, idx) => (
+                                            <button
+                                              key={g.id}
+                                              type="button"
+                                              onClick={() => navigate('game', { gameId: g.id })}
+                                              className="px-2 py-0.5 rounded bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] text-[10px] text-[var(--text-secondary)] border border-[var(--border-subtle)] cursor-pointer"
+                                            >
+                                              #{idx + 1}
+                                              {g.platforms[0] ? ` · ${g.platforms[0]}` : ''}
+                                            </button>
+                                          ))}
+                                        </div>
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        {/* PLUGINS */}
+                        {(visiblePlugins.length > 0 || showMetaAuto) && (
+                          <div className="divide-y divide-[var(--border-subtle)] rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4">
+                            {visiblePlugins.map((plugin) => {
+                              const enabled = plugins[plugin.id];
+                              return (
+                                <div
+                                  key={plugin.id}
+                                  className="py-3.5 flex items-center justify-between gap-4"
+                                >
+                                  <div className="min-w-0 flex-1 space-y-0.5">
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      <Puzzle className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
+                                      <span className="text-[13px] font-medium text-[var(--text-primary)]">
+                                        {plugin.name}
+                                      </span>
+                                      <span className="text-[10px] text-[var(--text-muted)]">
+                                        {plugin.detail}
+                                      </span>
+                                    </div>
+                                    <p className="text-[11px] text-[var(--text-secondary)] leading-4">
+                                      {plugin.description}
+                                    </p>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    role="switch"
+                                    aria-checked={enabled}
+                                    aria-label={plugin.name}
+                                    onClick={() => handleTogglePlugin(plugin.id)}
+                                    className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
+                                      enabled
+                                        ? 'bg-[var(--accent)] border-transparent'
+                                        : 'bg-[var(--bg-elevated)] border-[var(--border-strong)]'
+                                    }`}
+                                  >
+                                    <span
+                                      className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow-sm transition-transform ${
+                                        enabled ? 'translate-x-[18px]' : 'translate-x-[2px]'
+                                      }`}
+                                    />
+                                  </button>
+                                </div>
+                              );
+                            })}
+
+                            {showMetaAuto && (
+                              <div className="py-3.5 flex items-center justify-between gap-4 opacity-70">
+                                <div className="min-w-0 flex-1 space-y-0.5">
+                                  <div className="text-[13px] font-medium text-[var(--text-primary)] flex items-center gap-1.5">
+                                    <RefreshCw className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
+                                    <span>Metadata Automation</span>
+                                  </div>
+                                  <p className="text-[11px] text-[var(--text-muted)] leading-4">
+                                    Background sync stays disabled for 100% manual offline control.
+                                  </p>
+                                </div>
+                                <span className="text-[10px] text-[var(--text-muted)] shrink-0">
+                                  Disabled
+                                </span>
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        {/* APIs — unified Settings list layout grouped by category */}
+                        {showApisSection && (
+                          <div className="divide-y divide-[var(--border-subtle)] rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4">
+                            {/* Header & Filter Row */}
+                            <div className="py-3.5 flex flex-wrap items-center justify-between gap-3">
+                              <div className="min-w-0 flex-1 space-y-0.5">
+                                <div className="text-[13px] font-medium text-[var(--text-primary)]">
+                                  API Integrations
+                                </div>
+                                <p className="text-[11px] text-[var(--text-secondary)] leading-4">
+                                  Custom proxy/endpoint URLs per service. Private keys stay strictly in server{' '}
+                                  <span className="font-num text-[var(--text-primary)]">.env</span>.
+                                </p>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                                <div className="inline-flex items-center bg-[var(--bg-elevated)] border border-[var(--border-subtle)] rounded-md p-0.5">
+                                  {(
+                                    [
+                                      { id: 'all', label: `All (${totalApiCount})` },
+                                      { id: 'no-key', label: `No Key (${noKeyApiCount})` },
+                                      { id: 'free-key', label: `Server Key (${keyedApiCount})` },
                                     ] as const
                                   ).map((tab) => (
                                     <button
                                       key={tab.id}
                                       type="button"
                                       onClick={() => setApiAuthFilter(tab.id)}
-                                      className={`px-2 py-0.5 rounded-sm text-[10px] font-medium cursor-pointer ${
+                                      className={`px-2 py-1 rounded text-[10px] font-medium cursor-pointer transition-colors ${
                                         apiAuthFilter === tab.id
-                                          ? 'bg-[#2C3036] text-[#F0F2F4]'
-                                          : 'text-[#6E7681] hover:text-[#9CA3AC]'
+                                          ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
+                                          : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                                       }`}
                                     >
                                       {tab.label}
                                     </button>
                                   ))}
                                 </div>
+                                <button
+                                  type="button"
+                                  disabled={serverApiStatus.checking}
+                                  onClick={() => void handleCheckServerApiStatus()}
+                                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-[11px] font-semibold btn-primary shrink-0 cursor-pointer disabled:opacity-60"
+                                >
+                                  <RefreshCw
+                                    className={`w-3 h-3 ${serverApiStatus.checking ? 'animate-spin' : ''}`}
+                                  />
+                                  {serverApiStatus.checking ? 'Checking...' : 'Check All'}
+                                </button>
+                              </div>
+                            </div>
 
-                                <div className="divide-y divide-white/[0.06] border border-white/[0.08] rounded bg-[#121416]">
-                                  {filteredFreeApis.map((api) => (
-                                    <div
-                                      key={api.id}
-                                      className="px-3 py-2 flex flex-col sm:flex-row sm:items-start justify-between gap-2"
-                                    >
-                                      <div className="min-w-0 flex-1 space-y-0.5">
-                                        <div className="flex flex-wrap items-center gap-2 text-[11px]">
-                                          <span className="font-semibold text-[#F0F2F4]">
-                                            {api.name}
-                                          </span>
-                                          <span className="text-[#6E7681]">{api.category}</span>
-                                          <span
-                                            className={
-                                              api.authType === 'no-key'
-                                                ? 'text-[#7AC491]'
-                                                : 'text-[#E3B864]'
-                                            }
-                                          >
-                                            {api.authType === 'no-key' ? 'No key' : 'Free key'}
-                                          </span>
-                                        </div>
-                                        <p className="text-[11px] text-[#9CA3AC]">{api.bestFor}</p>
-                                        <div className="font-num text-[10px] text-[#6E7681] break-all">
-                                          {api.endpointPreview}
-                                        </div>
-                                      </div>
-                                      <div className="flex items-center gap-1 shrink-0">
-                                        <button
-                                          type="button"
-                                          onClick={() => {
-                                            if (navigator.clipboard) {
-                                              void navigator.clipboard.writeText(api.endpointPreview);
-                                              showToast(`Copied ${api.name} endpoint.`);
-                                            }
-                                          }}
-                                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] bg-[#1D2023] hover:bg-[#2C3036] text-[#D1D5DB] border border-white/[0.06] cursor-pointer"
-                                        >
-                                          <Copy className="w-2.5 h-2.5" />
-                                          Copy
-                                        </button>
-                                        <a
-                                          href={api.docsUrl}
-                                          target="_blank"
-                                          rel="noopener noreferrer"
-                                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] bg-[#1D2023] hover:bg-[#2C3036] text-[#D1D5DB] border border-white/[0.06]"
-                                        >
-                                          Docs
-                                          <ExternalLink className="w-2.5 h-2.5" />
-                                        </a>
-                                      </div>
-                                    </div>
-                                  ))}
-                                </div>
+                            {serverApiStatus.error && (
+                              <div className="py-2.5 text-[11px] text-[#D99B26] flex items-center gap-2">
+                                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                                <span>{serverApiStatus.error}</span>
                               </div>
                             )}
+
+                            {/* Categorized API Rows */}
+                            {visibleApiGroups.map((group) => (
+                              <div key={group.id} className="divide-y divide-[var(--border-subtle)]">
+                                <div className="py-2 flex items-center justify-between gap-2">
+                                  <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                                    {group.label}
+                                  </span>
+                                  <span className="text-[10px] text-[var(--text-muted)] font-num">
+                                    {group.items.length}
+                                  </span>
+                                </div>
+
+                                {group.items.map((api) => {
+                                  const checkStatus = apiCheckResults[api.id];
+                                  const isChecking = checkingApiId === api.id;
+                                  const savedUrl = apiEndpoints[api.id] || '';
+                                  const draftUrl = apiEndpointDrafts[api.id] ?? savedUrl;
+                                  const isDirty = draftUrl.trim() !== savedUrl;
+
+                                  return (
+                                    <div key={api.id} className="py-3 space-y-2">
+                                      <div className="flex flex-wrap items-start justify-between gap-2">
+                                        <div className="min-w-0 flex-1 space-y-0.5">
+                                          <div className="flex flex-wrap items-center gap-2">
+                                            <span className="text-[13px] font-medium text-[var(--text-primary)]">
+                                              {api.name}
+                                            </span>
+                                            <span
+                                              className={`text-[10px] font-medium ${
+                                                api.authType === 'no-key'
+                                                  ? 'text-[#2EA868]'
+                                                  : 'text-[#C98A1A]'
+                                              }`}
+                                            >
+                                              {api.authType === 'no-key' ? 'No Key' : 'Server Key'}
+                                            </span>
+                                            {checkStatus && (
+                                              <span
+                                                className={`text-[10px] font-medium ${
+                                                  checkStatus === 'ready'
+                                                    ? 'text-[#2EA868]'
+                                                    : checkStatus === 'needs-key'
+                                                      ? 'text-[#C98A1A]'
+                                                      : 'text-[#E06C75]'
+                                                }`}
+                                              >
+                                                ·{' '}
+                                                {checkStatus === 'ready'
+                                                  ? 'Ready'
+                                                  : checkStatus === 'needs-key'
+                                                    ? 'Env Needed'
+                                                    : 'Offline'}
+                                              </span>
+                                            )}
+                                          </div>
+                                          <p className="text-[11px] text-[var(--text-secondary)] leading-4">
+                                            {api.bestFor}
+                                            {api.envHint && (
+                                              <>
+                                                {' '}
+                                                <button
+                                                  type="button"
+                                                  onClick={() => {
+                                                    if (navigator.clipboard && api.envHint) {
+                                                      void navigator.clipboard.writeText(api.envHint);
+                                                      showToast(`Copied ${api.envHint}`);
+                                                    }
+                                                  }}
+                                                  title="Copy .env variable name"
+                                                  className="font-num text-[10px] text-[var(--text-muted)] hover:text-[var(--text-primary)] underline decoration-dotted cursor-pointer"
+                                                >
+                                                  ({api.envHint})
+                                                </button>
+                                              </>
+                                            )}
+                                          </p>
+                                        </div>
+
+                                        <div className="flex items-center gap-1.5 shrink-0">
+                                          <button
+                                            type="button"
+                                            disabled={isChecking}
+                                            onClick={() => void handleCheckSingleApi(api)}
+                                            className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] border border-[var(--border-subtle)] cursor-pointer disabled:opacity-60"
+                                          >
+                                            <RefreshCw
+                                              className={`w-3 h-3 text-[var(--text-secondary)] ${
+                                                isChecking ? 'animate-spin' : ''
+                                              }`}
+                                            />
+                                            {isChecking ? 'Checking' : 'Check'}
+                                          </button>
+                                          <a
+                                            href={api.docsUrl}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--accent)] border border-[var(--border-subtle)] transition-colors"
+                                          >
+                                            Open Site
+                                            <ExternalLink className="w-3 h-3" />
+                                          </a>
+                                        </div>
+                                      </div>
+
+                                      <div className="flex items-center gap-1.5">
+                                        <input
+                                          type="url"
+                                          value={draftUrl}
+                                          onChange={(e) =>
+                                            setApiEndpointDrafts((prev) => ({
+                                              ...prev,
+                                              [api.id]: e.target.value,
+                                            }))
+                                          }
+                                          placeholder={api.endpointPreview}
+                                          aria-label={`${api.name} endpoint URL`}
+                                          className="flex-1 min-w-0 bg-[var(--bg-elevated)] border border-[var(--border-subtle)] rounded-md px-2.5 py-1 text-[11px] font-num text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
+                                        />
+                                        <button
+                                          type="button"
+                                          onClick={() => handleSaveApiEndpoint(api.id, api.name)}
+                                          className={`px-2.5 py-1 rounded-md text-[11px] font-medium shrink-0 cursor-pointer transition-colors ${
+                                            isDirty
+                                              ? 'btn-primary font-semibold'
+                                              : 'bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] border border-[var(--border-subtle)]'
+                                          }`}
+                                        >
+                                          Save
+                                        </button>
+                                        {savedUrl && (
+                                          <button
+                                            type="button"
+                                            onClick={() => handleClearApiEndpoint(api.id, api.name)}
+                                            title="Reset to default endpoint"
+                                            aria-label={`Reset ${api.name} endpoint`}
+                                            className="p-1 rounded-md bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)] border border-[var(--border-subtle)] shrink-0 cursor-pointer"
+                                          >
+                                            <X className="w-3.5 h-3.5" />
+                                          </button>
+                                        )}
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            ))}
+
+                            {/* Server .env Template row */}
+                            <div className="py-3.5 space-y-2.5">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="min-w-0 flex-1 space-y-0.5">
+                                  <div className="text-[13px] font-medium text-[var(--text-primary)]">
+                                    Server Environment Variables (.env)
+                                  </div>
+                                  <p className="text-[11px] text-[var(--text-secondary)] leading-4">
+                                    Store private API keys only in your server <span className="font-num text-[var(--text-primary)]">.env</span> or host Secrets panel.
+                                  </p>
+                                </div>
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => setShowEnvTemplate((v) => !v)}
+                                    className="px-2.5 py-1 rounded-md text-[11px] font-medium bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] border border-[var(--border-subtle)] cursor-pointer"
+                                  >
+                                    {showEnvTemplate ? 'Hide' : 'Show Template'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      if (navigator.clipboard) {
+                                        void navigator.clipboard.writeText(SERVER_ENV_TEMPLATE);
+                                        showToast('Copied .env variable template.');
+                                      }
+                                    }}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] border border-[var(--border-subtle)] cursor-pointer"
+                                  >
+                                    <Copy className="w-3 h-3 text-[var(--text-secondary)]" />
+                                    Copy
+                                  </button>
+                                </div>
+                              </div>
+                              {showEnvTemplate && (
+                                <pre className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3 text-[10px] leading-4 font-num text-[var(--text-secondary)] overflow-x-auto">
+                                  {SERVER_ENV_TEMPLATE}
+                                </pre>
+                              )}
+                            </div>
                           </div>
                         )}
 
-                        {/* System rows */}
-                        {showSysShortcuts && (
-                          <div className="py-2.5 flex items-center justify-between gap-3">
-                            <div className="min-w-0 flex-1 space-y-0.5">
-                              <div className="text-[13px] font-medium text-[#F0F2F4] flex items-center gap-1.5">
-                                <Keyboard className="w-3.5 h-3.5 text-[#9CA3AC]" />
-                                <span>
-                                  <span className="text-[#6E7681] font-normal">System: </span>
+                        {/* SHORTCUTS — unified Settings row layout */}
+                        {showShortcuts && (
+                          <div className="divide-y divide-[var(--border-subtle)] rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4">
+                            <div className="py-3.5 flex flex-wrap items-center justify-between gap-3">
+                              <div className="min-w-0 flex-1 space-y-0.5">
+                                <div className="text-[13px] font-medium text-[var(--text-primary)]">
                                   Keyboard Shortcuts
-                                </span>
+                                </div>
+                                <p className="text-[11px] text-[var(--text-secondary)] leading-4">
+                                  Press <kbd className="font-num px-1 py-0.5 rounded bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-primary)] text-[10px]">?</kbd> anywhere to open the quick reference modal.
+                                </p>
                               </div>
-                              <p className="text-[11px] text-[#9CA3AC] leading-4">
-                                Press <span className="font-num text-[#F0F2F4]">?</span> anytime to view Windows/desktop shortcuts.
-                              </p>
+                              <button
+                                type="button"
+                                onClick={() => setShortcutsOpen(true)}
+                                className="px-2.5 py-1.5 rounded-md text-[11px] font-medium bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] border border-[var(--border-subtle)] shrink-0 cursor-pointer"
+                              >
+                                Open Cheat Sheet
+                              </button>
                             </div>
-                            <button
-                              type="button"
-                              onClick={() => setShortcutsOpen(true)}
-                              className="px-2.5 py-1 rounded text-[11px] font-medium bg-[#1D2023] hover:bg-[#2C3036] text-[#F0F2F4] border border-white/[0.1] shrink-0 cursor-pointer"
-                            >
-                              View
-                            </button>
-                          </div>
-                        )}
-
-                        {showSysSample && (
-                          <div className="py-2.5 flex items-center justify-between gap-3">
-                            <div className="min-w-0 flex-1 space-y-0.5">
-                              <div className="text-[13px] font-medium text-[#F0F2F4]">
-                                <span className="text-[#6E7681] font-normal">System: </span>
-                                Sample Data
+                            {KEYBOARD_SHORTCUTS.map((s) => (
+                              <div
+                                key={s.key}
+                                className="py-2.5 flex items-center justify-between gap-3 text-xs"
+                              >
+                                <span className="text-[var(--text-secondary)]">{s.desc}</span>
+                                <kbd className="font-num text-[11px] text-[var(--text-primary)] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] rounded px-2 py-0.5 shrink-0">
+                                  {s.key}
+                                </kbd>
                               </div>
-                              <p className="text-[11px] text-[#9CA3AC] leading-4">
-                                Replace current archive with 10 sample games, 2 franchises, and 2 lists.
-                              </p>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setConfirmState({
-                                  title: 'Load Sample Archive',
-                                  description:
-                                    'This will replace your current archive with sample entries. Continue?',
-                                  confirmLabel: 'Load Sample',
-                                  onConfirm: async () => {
-                                    await handleLoadSample();
-                                    setConfirmState(null);
-                                  },
-                                })
-                              }
-                              className="px-2.5 py-1 rounded text-[11px] font-medium bg-[#1D2023] hover:bg-[#2C3036] text-[#F0F2F4] border border-white/[0.1] shrink-0 cursor-pointer"
-                            >
-                              Load
-                            </button>
-                          </div>
-                        )}
-
-                        {showSysClear && (
-                          <div className="py-2.5 flex items-center justify-between gap-3">
-                            <div className="min-w-0 flex-1 space-y-0.5">
-                              <div className="text-[13px] font-medium text-[#E89B9B]">
-                                <span className="text-[#6E7681] font-normal">System: </span>
-                                Clear Archive
-                              </div>
-                              <p className="text-[11px] text-[#9CA3AC] leading-4">
-                                Permanently delete all local games, sessions, franchises, and lists.
-                              </p>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={requestClearAll}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-medium bg-[#D96B6B]/15 hover:bg-[#D96B6B]/25 text-[#E89B9B] shrink-0 cursor-pointer"
-                            >
-                              <Trash2 className="w-3 h-3" />
-                              Clear
-                            </button>
+                            ))}
                           </div>
                         )}
                       </div>
@@ -5485,6 +6987,7 @@ export default function App() {
                       onCompleteInfo={(g) => void handleCompleteGameInfo(g)}
                       completingInfo={completingGameId === selectedGame.id}
                       timeEstimatesEnabled={plugins.timeEstimates}
+                      dlcSuggestionsList={allDlcSuggestions}
                     />
                   </Suspense>
                 ) : (
@@ -5493,7 +6996,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => navigate('library')}
-                      className="px-4 py-2 rounded-md text-xs bg-[#24282C] text-[#F0F2F4] cursor-pointer"
+                      className="px-4 py-2 rounded-md text-xs bg-[#171B22] text-[#F0F2F4] cursor-pointer"
                     >
                       Back to Library
                     </button>
@@ -5508,7 +7011,7 @@ export default function App() {
       {contextMenu && (
         <div
           role="menu"
-          className="fixed z-50 w-[204px] bg-[#1D2023] border border-white/[0.1] rounded-lg shadow-2xl p-1 text-xs animate-modal-in"
+          className="fixed z-50 w-[204px] bg-[#111419] border border-white/[0.1] rounded-lg shadow-2xl p-1 text-xs animate-modal-in"
           style={{ left: contextMenu.x, top: contextMenu.y }}
           onClick={(e) => e.stopPropagation()}
         >
@@ -5516,7 +7019,7 @@ export default function App() {
             type="button"
             role="menuitem"
             onClick={() => navigate('game', { gameId: contextMenu.game.id })}
-            className="w-full text-left px-3 py-1.5 rounded hover:bg-[#2C3036] text-[#F0F2F4] cursor-pointer"
+            className="w-full text-left px-3 py-1.5 rounded hover:bg-[#1F252F] text-[#F0F2F4] cursor-pointer"
           >
             Open Details
           </button>
@@ -5524,7 +7027,7 @@ export default function App() {
             type="button"
             role="menuitem"
             onClick={() => openLogSession(contextMenu.game)}
-            className="w-full text-left px-3 py-1.5 rounded hover:bg-[#2C3036] text-[#D1D5DB] hover:text-[#F0F2F4] cursor-pointer"
+            className="w-full text-left px-3 py-1.5 rounded hover:bg-[#1F252F] text-[#D1D5DB] hover:text-[#F0F2F4] cursor-pointer"
           >
             Log Session
           </button>
@@ -5532,7 +7035,7 @@ export default function App() {
             type="button"
             role="menuitem"
             onClick={() => void handleToggleFavorite(contextMenu.game)}
-            className="w-full text-left px-3 py-1.5 rounded hover:bg-[#2C3036] text-[#E3B864] cursor-pointer"
+            className="w-full text-left px-3 py-1.5 rounded hover:bg-[#1F252F] text-[#E3B864] cursor-pointer"
           >
             {contextMenu.game.isFavorite ? 'Remove Favorite' : 'Add to Favorites'}
           </button>
@@ -5540,7 +7043,7 @@ export default function App() {
             type="button"
             role="menuitem"
             onClick={() => openEditGame(contextMenu.game)}
-            className="w-full text-left px-3 py-1.5 rounded hover:bg-[#2C3036] text-[#D1D5DB] hover:text-[#F0F2F4] cursor-pointer"
+            className="w-full text-left px-3 py-1.5 rounded hover:bg-[#1F252F] text-[#D1D5DB] hover:text-[#F0F2F4] cursor-pointer"
           >
             Edit Game
           </button>
@@ -5548,7 +7051,7 @@ export default function App() {
             type="button"
             role="menuitem"
             onClick={() => void handleDuplicateGame(contextMenu.game)}
-            className="w-full text-left px-3 py-1.5 rounded hover:bg-[#2C3036] text-[#D1D5DB] hover:text-[#F0F2F4] cursor-pointer"
+            className="w-full text-left px-3 py-1.5 rounded hover:bg-[#1F252F] text-[#D1D5DB] hover:text-[#F0F2F4] cursor-pointer"
           >
             Duplicate Entry
           </button>
@@ -5556,7 +7059,7 @@ export default function App() {
             type="button"
             role="menuitem"
             onClick={() => void handleCopyTitle(contextMenu.game.title)}
-            className="w-full text-left px-3 py-1.5 rounded hover:bg-[#2C3036] text-[#9CA3AC] hover:text-[#F0F2F4] cursor-pointer"
+            className="w-full text-left px-3 py-1.5 rounded hover:bg-[#1F252F] text-[#9CA3AC] hover:text-[#F0F2F4] cursor-pointer"
           >
             Copy Title
           </button>
@@ -5571,7 +7074,7 @@ export default function App() {
                 role="menuitemradio"
                 aria-checked={isCurrent}
                 onClick={() => void handleQuickStatus(contextMenu.game, s)}
-                className={`w-full flex items-center justify-between gap-2 text-left px-3 py-1.5 rounded hover:bg-[#2C3036] cursor-pointer ${
+                className={`w-full flex items-center justify-between gap-2 text-left px-3 py-1.5 rounded hover:bg-[#1F252F] cursor-pointer ${
                   isCurrent
                     ? `${STATUS_META[s].textClass} font-medium`
                     : 'text-[#9CA3AC] hover:text-[#F0F2F4]'
@@ -5585,7 +7088,7 @@ export default function App() {
           {customLists.length > 0 && (
             <>
               <div className="my-1 border-t border-white/[0.08]" />
-              <div className="px-3 py-1 text-[10px] text-[#6E7681]">Custom Lists</div>
+              <div className="px-3 py-1 text-[10px] text-[#6C7480]">Collections</div>
               {customLists.slice(0, 6).map((lst) => {
                 const inList = lst.gameIds.includes(contextMenu.game.id);
                 return (
@@ -5597,10 +7100,10 @@ export default function App() {
                       void handleToggleListMembership(lst.id, contextMenu.game.id);
                       setContextMenu(null);
                     }}
-                    className="w-full flex items-center justify-between gap-2 text-left px-3 py-1.5 rounded hover:bg-[#2C3036] text-[#9CA3AC] hover:text-[#F0F2F4] cursor-pointer"
+                    className="w-full flex items-center justify-between gap-2 text-left px-3 py-1.5 rounded hover:bg-[#1F252F] text-[#9CA3AC] hover:text-[#F0F2F4] cursor-pointer"
                   >
                     <span className="truncate">{lst.name}</span>
-                    {inList && <Check className="w-3 h-3 text-[#7AB0F5] shrink-0" />}
+                    {inList && <Check className="w-3 h-3 text-[#78B9FF] shrink-0" />}
                   </button>
                 );
               })}
@@ -5629,7 +7132,7 @@ export default function App() {
             if (e.target === e.currentTarget) setPickedBacklogGame(null);
           }}
         >
-          <div className="w-full max-w-md bg-[#1D2023] border border-white/[0.1] rounded-lg p-5 shadow-2xl space-y-4 animate-modal-in">
+          <div className="w-full max-w-md bg-[#111419] border border-white/[0.1] rounded-lg p-5 shadow-2xl space-y-4 animate-modal-in">
             <div className="flex items-center justify-between">
               <h2 id="backlog-picker-title" className="text-sm font-semibold text-[#F0F2F4]">
                 Backlog Suggestion
@@ -5673,7 +7176,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={pickRandomBacklog}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md text-xs font-medium bg-[#24282C] hover:bg-[#2C3036] text-[#F0F2F4] cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md text-xs font-medium bg-[#171B22] hover:bg-[#1F252F] text-[#F0F2F4] cursor-pointer"
               >
                 <Shuffle className="w-3.5 h-3.5" />
                 Pick Another
@@ -5705,7 +7208,7 @@ export default function App() {
             if (e.target === e.currentTarget) setImportPrompt(null);
           }}
         >
-          <div className="w-full max-w-md bg-[#1D2023] border border-white/[0.1] rounded-lg p-5 shadow-2xl space-y-4 animate-modal-in">
+          <div className="w-full max-w-md bg-[#111419] border border-white/[0.1] rounded-lg p-5 shadow-2xl space-y-4 animate-modal-in">
             <h2 id="import-backup-title" className="text-sm font-semibold text-[#F0F2F4]">
               Import Backup
             </h2>
@@ -5739,7 +7242,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => void executeImport('merge')}
-                className="px-4 py-2 rounded-md text-xs font-medium bg-[#24282C] hover:bg-[#2C3036] text-[#F0F2F4] border border-white/[0.08] cursor-pointer"
+                className="px-4 py-2 rounded-md text-xs font-medium bg-[#171B22] hover:bg-[#1F252F] text-[#F0F2F4] border border-white/[0.08] cursor-pointer"
               >
                 Merge with Current
               </button>
@@ -5849,7 +7352,7 @@ export default function App() {
             if (e.target === e.currentTarget) setShortcutsOpen(false);
           }}
         >
-          <div className="w-full max-w-sm bg-[#1D2023] border border-white/[0.1] rounded-lg shadow-2xl overflow-hidden animate-modal-in">
+          <div className="w-full max-w-sm bg-[#111419] border border-white/[0.1] rounded-lg shadow-2xl overflow-hidden animate-modal-in">
             <div className="flex items-center justify-between px-5 py-3.5 border-b border-white/[0.08]">
               <h2 id="shortcuts-title" className="text-sm font-semibold text-[#F0F2F4]">
                 Keyboard Shortcuts
@@ -5864,18 +7367,10 @@ export default function App() {
               </button>
             </div>
             <div className="divide-y divide-white/[0.06] px-5 py-2 text-xs">
-              {[
-                { key: '/ or Ctrl + K', desc: 'Focus library search' },
-                { key: 'Ctrl + Shift + P', desc: 'Open command palette' },
-                { key: 'Alt + N', desc: 'Add new game' },
-                { key: '[ / ]', desc: 'Previous / next game' },
-                { key: 'Ctrl + Enter', desc: 'Save open note or session' },
-                { key: '?', desc: 'Toggle shortcuts help' },
-                { key: 'Esc', desc: 'Clear search, blur, or close' },
-              ].map((s) => (
+              {KEYBOARD_SHORTCUTS.map((s) => (
                 <div key={s.key} className="flex items-center justify-between py-2.5 gap-3">
                   <span className="text-[#9CA3AC]">{s.desc}</span>
-                  <kbd className="font-num text-[11px] text-[#F0F2F4] bg-[#16181A] border border-white/[0.1] rounded px-2 py-0.5 shrink-0">
+                  <kbd className="font-num text-[11px] text-[#F0F2F4] bg-[#090B0E] border border-white/[0.1] rounded px-2 py-0.5 shrink-0">
                     {s.key}
                   </kbd>
                 </div>
@@ -5908,7 +7403,7 @@ export default function App() {
               className={`pointer-events-auto flex items-center gap-2.5 pl-3.5 pr-2 py-2 rounded-md border text-xs font-medium shadow-xl animate-fade-up ${
                 t.tone === 'error'
                   ? 'bg-[#2A1D1D] border-[#D96B6B]/40 text-[#E89B9B]'
-                  : 'bg-[#1D2023] border-white/[0.14] text-[#F0F2F4]'
+                  : 'bg-[#111419] border-white/[0.14] text-[#F0F2F4]'
               }`}
             >
               <span className="leading-snug">{t.message}</span>
@@ -5920,7 +7415,7 @@ export default function App() {
                     dismissToast(t.id);
                     if (fn) void fn();
                   }}
-                  className="px-2 py-0.5 rounded text-[11px] font-semibold text-[#7AB0F5] hover:bg-[#5B9BF0]/15 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  className="px-2 py-0.5 rounded text-[11px] font-semibold text-[#78B9FF] hover:bg-[#3B93FF]/15 transition-colors cursor-pointer whitespace-nowrap shrink-0"
                 >
                   {t.actionLabel}
                 </button>
@@ -5945,12 +7440,14 @@ function SidebarItem({
   icon: Icon,
   label,
   active,
+  collapsed = false,
   badge,
   onClick,
 }: {
   icon: typeof Home;
   label: string;
   active: boolean;
+  collapsed?: boolean;
   badge?: string;
   onClick: () => void;
 }) {
@@ -5961,16 +7458,28 @@ function SidebarItem({
       title={label}
       aria-label={label}
       aria-current={active ? 'page' : undefined}
-      className={`w-full flex items-center md:justify-center gap-2 px-2.5 md:px-0 py-1.5 md:py-2 rounded-md text-xs font-medium border transition-colors cursor-pointer ${
+      className={`relative w-full flex items-center rounded-lg text-[13px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+        collapsed ? 'gap-2.5 px-3 py-2 md:justify-center md:px-0 md:h-9' : 'gap-2.5 px-3 py-2'
+      } ${
         active
-          ? 'bg-[#1D2023] border-white/[0.08] text-[#7AB0F5]'
-          : 'border-transparent text-[#9CA3AC] hover:text-[#F0F2F4] hover:bg-[#1D2023]/60'
+          ? 'bg-[#171B22] text-[#F2F5F8] ring-1 ring-inset ring-white/[0.08]'
+          : 'text-[#9EA6B2] hover:text-[#F2F5F8] hover:bg-[#111419]'
       }`}
     >
-      <Icon className="w-4 h-4 shrink-0" />
-      <span className="md:hidden flex-1 text-left truncate">{label}</span>
+      {active && (
+        <span
+          aria-hidden="true"
+          className="absolute left-0 top-1/2 -translate-y-1/2 w-[2.5px] h-4 rounded-full bg-[#3B93FF]"
+        />
+      )}
+      <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-[#3B93FF]' : 'text-[#6C7480]'}`} />
+      <span className={`flex-1 text-left truncate ${collapsed ? 'md:hidden' : ''}`}>{label}</span>
       {badge && (
-        <span className="md:hidden text-[11px] font-num text-[#6E7681] shrink-0">
+        <span
+          className={`text-[11px] font-num shrink-0 ${active ? 'text-[#9EA6B2]' : 'text-[#6C7480]'} ${
+            collapsed ? 'md:hidden' : ''
+          }`}
+        >
           {badge}
         </span>
       )}
@@ -6011,80 +7520,79 @@ const GamePosterCard = memo(function GamePosterCard({
         }
       }}
       onContextMenu={(e) => onContextMenuGame(e, game)}
-      className={`group relative cursor-pointer select-none rounded-md focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#5B9BF0] focus-visible:ring-offset-2 focus-visible:ring-offset-[#16181A] ${className}`}
+      className={`group relative cursor-pointer select-none rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3B93FF] focus-visible:ring-offset-2 focus-visible:ring-offset-[#090B0E] ${className}`}
     >
       <div
-        className={`relative rounded-md overflow-hidden border card-lift bg-[#1D2023] ${
+        className={`relative card-corner overflow-hidden card-lift bg-[#111419] ring-1 ${
           selected
-            ? 'border-[#5B9BF0] ring-1 ring-[#5B9BF0]/40'
-            : 'border-white/[0.08] group-hover:border-white/25'
+            ? 'ring-[#3B93FF] shadow-[0_0_0_1px_rgba(59,147,255,0.4)]'
+            : 'ring-white/[0.07] group-hover:ring-white/[0.24]'
         }`}
       >
         <CoverArt title={game.title} src={game.cover} className="w-full aspect-[2/3]" />
 
         {selectMode ? (
-          <div className="absolute top-2 left-2">
+          <div className="absolute top-2.5 left-2.5">
             <div
-              className={`w-5 h-5 rounded border flex items-center justify-center ${
+              className={`w-5 h-5 rounded-md border flex items-center justify-center ${
                 selected
-                  ? 'bg-[#5B9BF0] border-[#5B9BF0] text-white'
-                  : 'bg-[#16181A]/80 border-white/30'
+                  ? 'bg-[#3B93FF] border-[#3B93FF] text-white'
+                  : 'bg-[#090B0E]/85 border-white/30'
               }`}
             >
               {selected && <Check className="w-3.5 h-3.5" />}
             </div>
           </div>
         ) : (
-          <div className="absolute inset-0 bg-gradient-to-t from-[#16181A]/90 via-transparent to-transparent opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity flex flex-col justify-between p-2">
+          <div className="poster-scrim absolute inset-0 bg-gradient-to-t from-[#090B0E]/92 via-[#090B0E]/12 to-transparent opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-200 flex flex-col justify-between p-2.5">
             <div className="flex items-center justify-end gap-1">
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onEditGame(game);
-                  }}
-                  title="Edit"
-                  aria-label="Edit"
-                  className="p-1.5 rounded bg-[#16181A]/90 hover:bg-[#2C3036] text-[#F0F2F4] transition-colors cursor-pointer"
-                >
-                  <Edit3 className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onContextMenuGame(e, game);
-                  }}
-                  title="More"
-                  aria-label="More"
-                  className="p-1.5 rounded bg-[#16181A]/90 hover:bg-[#2C3036] text-[#F0F2F4] transition-colors cursor-pointer"
-                >
-                  <MoreHorizontal className="w-3.5 h-3.5" />
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onEditGame(game);
+                }}
+                title="Edit"
+                aria-label="Edit"
+                className="scrim-btn p-1.5 rounded-lg backdrop-blur-sm border transition-colors cursor-pointer"
+              >
+                <Edit3 className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onContextMenuGame(e, game);
+                }}
+                title="More"
+                aria-label="More"
+                className="scrim-btn p-1.5 rounded-lg backdrop-blur-sm border transition-colors cursor-pointer"
+              >
+                <MoreHorizontal className="w-3.5 h-3.5" />
+              </button>
             </div>
-            {hours > 0 && (
-              <div className="text-[11px] font-num text-[#F0F2F4]">
-                {formatNumber(hours, 1)}h
-              </div>
-            )}
+            <div className="flex items-center justify-between gap-2 text-[11px] font-num font-semibold text-white">
+              <span>{hours > 0 ? `${formatNumber(hours, 1)}h` : ''}</span>
+              {game.personalScore != null && (
+                <span>{formatNumber(game.personalScore, 1)}</span>
+              )}
+            </div>
           </div>
         )}
       </div>
 
-      <div className="pt-1.5 space-y-0.5">
+      <div className="pt-2 space-y-0.5">
         <div className="flex items-center gap-1.5">
-          <span className="text-xs font-medium text-[#F0F2F4] truncate flex-1">
+          <span className="text-[12.5px] font-semibold text-[#F2F5F8] truncate flex-1">
             {game.title}
           </span>
           {game.isFavorite && !selectMode && (
-            <Star className="w-3 h-3 text-[#E3B864] fill-[#E3B864] shrink-0" />
+            <Star className="w-3 h-3 text-[#E8C272] fill-[#E8C272] shrink-0" />
           )}
         </div>
         <div className="flex items-center justify-between gap-2 text-[11px]">
-          <span className={`truncate ${meta.textClass}`}>{meta.label}</span>
-          <span className="font-num text-[#9CA3AC] shrink-0">
+          <span className={`poster-meta truncate ${meta.textClass}`}>{meta.label}</span>
+          <span className="poster-score font-num text-[#9CA3AC] shrink-0">
             {game.personalScore != null
               ? formatNumber(game.personalScore, 1)
               : game.releaseYear
@@ -6130,16 +7638,16 @@ const GameListRow = memo(function GameListRow({
         }
       }}
       onContextMenu={(e) => onContextMenuGame(e, game)}
-      className={`flex items-center justify-between gap-3 px-3 py-1.5 transition-colors cursor-pointer focus-visible:outline-none focus-visible:bg-[#24282C]/80 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[#5B9BF0] ${
-        selected ? 'bg-[#5B9BF0]/10' : 'hover:bg-[#24282C]/60'
+      className={`group flex items-center justify-between gap-3 px-3.5 py-2 transition-colors cursor-pointer focus-visible:outline-none focus-visible:bg-[#171B22] focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[#3B93FF] ${
+        selected ? 'bg-[#3B93FF]/12' : 'hover:bg-[#171B22]/75'
       }`}
     >
-      <div className="flex items-center gap-2.5 min-w-0 flex-1">
+      <div className="flex items-center gap-3 min-w-0 flex-1">
         {selectMode && (
           <div
             className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 ${
               selected
-                ? 'bg-[#5B9BF0] border-[#5B9BF0] text-white'
+                ? 'bg-[#3B93FF] border-[#3B93FF] text-[#0B0D10]'
                 : 'border-white/25'
             }`}
           >
@@ -6149,12 +7657,12 @@ const GameListRow = memo(function GameListRow({
         <CoverArt
           title={game.title}
           src={game.cover}
-          className="w-8 h-[42px] rounded shrink-0"
+          className="w-8 h-[44px] rounded shrink-0"
           placeholderTextClass="text-[9px]"
         />
         <div className="min-w-0">
           <div className="flex items-center gap-1.5">
-            <span className="text-xs font-medium text-[#F0F2F4] truncate">
+            <span className="text-xs font-medium text-[#F2F5F8] truncate">
               {game.title}
             </span>
             {game.isFavorite && (
@@ -6166,12 +7674,12 @@ const GameListRow = memo(function GameListRow({
               </span>
             )}
             {(game.dlcs?.length || 0) > 0 && (
-              <span className="text-[10px] font-num text-[#6E7681] shrink-0">
+              <span className="text-[10px] font-num text-[#6C7480] shrink-0">
                 +{game.dlcs!.length} DLC
               </span>
             )}
           </div>
-          <div className="text-xs text-[#6E7681] mt-0.5 truncate">
+          <div className="text-xs text-[#6C7480] mt-0.5 truncate">
             {[
               game.releaseYear,
               game.developer,
@@ -6189,20 +7697,20 @@ const GameListRow = memo(function GameListRow({
         {meta.label}
       </div>
 
-      <div className="hidden lg:block text-xs font-num text-[#6E7681] w-[68px] text-right shrink-0">
+      <div className="hidden lg:block text-xs font-num text-[#6C7480] w-[68px] text-right shrink-0">
         {game.pricePaid != null ? formatCurrency(game.pricePaid) : '—'}
       </div>
 
-      <div className="hidden md:block text-xs font-num text-[#9CA3AC] w-[64px] text-right shrink-0">
+      <div className="hidden md:block text-xs font-num text-[#98A1AE] w-[64px] text-right shrink-0">
         {hours > 0 ? `${formatNumber(hours, 1)}h` : '—'}
       </div>
 
-      <div className="text-xs font-num text-[#D1D5DB] w-[42px] text-right shrink-0">
+      <div className="text-xs font-num text-[#D8DEE6] w-[42px] text-right shrink-0">
         {game.personalScore != null ? formatNumber(game.personalScore, 1) : '—'}
       </div>
 
       {!selectMode && (
-        <div className="flex items-center justify-end gap-0.5 w-[56px] shrink-0">
+        <div className="flex items-center justify-end gap-0.5 w-[56px] shrink-0 opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 transition-opacity duration-150">
           <button
             type="button"
             onClick={(e) => {
@@ -6211,7 +7719,7 @@ const GameListRow = memo(function GameListRow({
             }}
             title="Edit"
             aria-label={`Edit ${game.title}`}
-            className="p-1.5 rounded text-[#6E7681] hover:text-[#F0F2F4] hover:bg-[#2C3036] cursor-pointer"
+            className="p-1.5 rounded-md text-[#9EA6B2] hover:text-[#F2F5F8] hover:bg-[#1F252F] transition-colors cursor-pointer"
           >
             <Edit3 className="w-3.5 h-3.5" />
           </button>
@@ -6223,7 +7731,7 @@ const GameListRow = memo(function GameListRow({
             }}
             title="More"
             aria-label={`More actions for ${game.title}`}
-            className="p-1.5 rounded text-[#6E7681] hover:text-[#F0F2F4] hover:bg-[#2C3036] cursor-pointer"
+            className="p-1.5 rounded-md text-[#9EA6B2] hover:text-[#F2F5F8] hover:bg-[#1F252F] transition-colors cursor-pointer"
           >
             <MoreHorizontal className="w-3.5 h-3.5" />
           </button>

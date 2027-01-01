@@ -112,8 +112,8 @@ export const STATUS_META: Record<
 > = {
   playing: {
     label: 'Playing',
-    color: '#5B9BF0',
-    textClass: 'text-[#7AB0F5]',
+    color: '#3B93FF',
+    textClass: 'text-[#78B9FF]',
   },
   completed: {
     label: 'Completed',

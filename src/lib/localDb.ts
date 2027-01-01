@@ -291,7 +291,7 @@ export async function compressImageFile(
       sy = (img.height - sh) / 2;
     }
 
-    ctx.fillStyle = '#16181A';
+    ctx.fillStyle = '#090B0E';
     ctx.fillRect(0, 0, targetW, targetH);
     ctx.drawImage(img, sx, sy, sw, sh, 0, 0, targetW, targetH);
     return canvas.toDataURL('image/jpeg', mode === 'cover' ? 0.85 : 0.8);

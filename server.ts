@@ -818,9 +818,25 @@ export async function startServer(options: StartServerOptions = {}) {
     if (process.env.THEGAMESDB_API_KEY?.trim()) configuredKeySources.push('thegamesdb');
     if (process.env.MOBYGAMES_API_KEY?.trim()) configuredKeySources.push('mobygames');
 
+    const configuredAiSources: string[] = [];
+    if (
+      process.env.GEMINI_API_KEY?.trim() &&
+      process.env.GEMINI_API_KEY.trim() !== 'MY_GEMINI_API_KEY'
+    ) {
+      configuredAiSources.push('gemini');
+    }
+    if (process.env.OPENAI_API_KEY?.trim()) configuredAiSources.push('openai');
+    if (process.env.STABILITY_API_KEY?.trim()) configuredAiSources.push('stability');
+
+    const configuredCloudProviders: string[] = [];
+    if (process.env.GOOGLE_DRIVE_CLIENT_ID?.trim()) configuredCloudProviders.push('gdrive');
+    if (process.env.ONEDRIVE_CLIENT_ID?.trim()) configuredCloudProviders.push('onedrive');
+
     res.json({
       noKeySources: ['steam', 'gog', 'pcgamingwiki', 'freetogame', 'wikidata'],
       configuredKeySources,
+      configuredAiSources,
+      configuredCloudProviders,
     });
   });
 

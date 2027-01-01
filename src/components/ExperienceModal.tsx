@@ -89,7 +89,7 @@ export function ExperienceModal({
       role="dialog"
       aria-modal="true"
     >
-      <div className="w-full max-w-[520px] bg-[#1D2023] border border-white/[0.1] rounded-lg shadow-2xl overflow-hidden animate-modal-in">
+      <div className="w-full max-w-[520px] bg-[#111419] border border-white/[0.1] rounded-lg shadow-2xl overflow-hidden animate-modal-in">
         <div className="flex items-center justify-between px-5 py-4 border-b border-white/[0.08]">
           <h2 className="text-sm font-semibold text-[#F0F2F4] truncate mr-4">
             {isEdit ? 'Edit Session' : 'Log Session'} — {game.title}
@@ -98,7 +98,7 @@ export function ExperienceModal({
             type="button"
             onClick={onClose}
             aria-label="Close"
-            className="p-1 rounded text-[#6E7681] hover:text-[#F0F2F4] hover:bg-[#2C3036] cursor-pointer"
+            className="p-1 rounded text-[#6E7681] hover:text-[#F0F2F4] hover:bg-[#1F252F] cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -114,7 +114,7 @@ export function ExperienceModal({
                 type="date"
                 value={startedAt}
                 onChange={(e) => setStartedAt(e.target.value)}
-                className="w-full bg-[#16181A] border border-white/[0.08] rounded-md px-3 py-2 text-sm font-num text-[#F0F2F4] focus:outline-none focus:border-[#5B9BF0]"
+                className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-2 text-sm font-num text-[#F0F2F4] focus:outline-none focus:border-[#3B93FF]"
               />
             </div>
             <div>
@@ -125,7 +125,7 @@ export function ExperienceModal({
                 type="date"
                 value={finishedAt}
                 onChange={(e) => setFinishedAt(e.target.value)}
-                className="w-full bg-[#16181A] border border-white/[0.08] rounded-md px-3 py-2 text-sm font-num text-[#F0F2F4] focus:outline-none focus:border-[#5B9BF0]"
+                className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-2 text-sm font-num text-[#F0F2F4] focus:outline-none focus:border-[#3B93FF]"
               />
             </div>
           </div>
@@ -143,7 +143,7 @@ export function ExperienceModal({
                 value={hours}
                 onChange={(e) => setHours(e.target.value)}
                 placeholder="0"
-                className="w-full bg-[#16181A] border border-white/[0.08] rounded-md px-3 py-2 text-sm font-num text-[#F0F2F4] focus:outline-none focus:border-[#5B9BF0]"
+                className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-2 text-sm font-num text-[#F0F2F4] focus:outline-none focus:border-[#3B93FF]"
               />
             </div>
             <div>
@@ -152,8 +152,8 @@ export function ExperienceModal({
                 onClick={() => setIsReplay((prev) => !prev)}
                 className={`w-full py-2 px-3 rounded-md text-xs border transition-colors cursor-pointer ${
                   isReplay
-                    ? 'bg-[#2C3036] border-white/25 text-[#F0F2F4]'
-                    : 'bg-[#16181A] border-white/[0.08] text-[#9CA3AC] hover:text-[#F0F2F4]'
+                    ? 'bg-[#1F252F] border-white/25 text-[#F0F2F4]'
+                    : 'bg-[#090B0E] border-white/[0.08] text-[#9CA3AC] hover:text-[#F0F2F4]'
                 }`}
               >
                 {isReplay ? 'Marked as replay' : 'Mark as replay'}
@@ -167,7 +167,7 @@ export function ExperienceModal({
                 key={step}
                 type="button"
                 onClick={() => addDuration(step)}
-                className="px-2 py-1 rounded text-[11px] font-num bg-[#16181A] border border-white/[0.08] text-[#9CA3AC] hover:text-[#F0F2F4] hover:border-white/20 transition-colors cursor-pointer"
+                className="px-2 py-1 rounded text-[11px] font-num bg-[#090B0E] border border-white/[0.08] text-[#9CA3AC] hover:text-[#F0F2F4] hover:border-white/20 transition-colors cursor-pointer"
               >
                 +{step}h
               </button>
@@ -201,7 +201,7 @@ export function ExperienceModal({
                 }
               }}
               placeholder="Progress, milestones, or thoughts from this session..."
-              className="w-full bg-[#16181A] border border-white/[0.08] rounded-md px-3 py-2 text-sm text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#5B9BF0]"
+              className="w-full bg-[#090B0E] border border-white/[0.08] rounded-md px-3 py-2 text-sm text-[#F0F2F4] placeholder-[#6E7681] focus:outline-none focus:border-[#3B93FF]"
             />
           </div>
 
@@ -209,7 +209,7 @@ export function ExperienceModal({
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 rounded-md text-xs font-medium text-[#9CA3AC] hover:text-[#F0F2F4] hover:bg-[#2C3036] cursor-pointer"
+              className="px-4 py-2 rounded-md text-xs font-medium text-[#9CA3AC] hover:text-[#F0F2F4] hover:bg-[#1F252F] cursor-pointer"
             >
               Cancel
             </button>
